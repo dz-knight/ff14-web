@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased - 2026-09-09
+
+- Updated CN party-finder filtering for the current world IDs `4028-4035` while retaining data-center validation for legacy IDs
+- Normalized browser-native `Failed to fetch` / network failures into a clear retryable party-finder error
+- Added regression coverage for current CN IDs, legacy data-center fallback, international listings, and network failures
+
 ## v1.1.1 - 2026-08-23
 
 - Added a local alias for `第四期重建用的特供硅砂（检）` -> item ID `31999`; the generated client mapping uses the alternate spelling `硅沙`
