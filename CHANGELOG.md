@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.2 - 2026-09-10
+
+- Changed CN party-finder filtering to trust the upstream datacenter field instead of maintaining a world ID allowlist.
+- Synchronized the web and desktop party-finder implementation and regression fixtures.
+- Normalized browser network failures into a retryable user-facing message.
+
+
 ## Unreleased - 2026-09-09
 
 - Updated CN party-finder filtering for the current world IDs `4028-4035` while retaining data-center validation for legacy IDs

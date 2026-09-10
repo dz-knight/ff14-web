@@ -36,8 +36,6 @@
   const MAX_SEARCH_LENGTH = 200;
   const MAX_NAME_LENGTH = 200;
   const MAX_DESCRIPTION_LENGTH = 4000;
-  const CN_WORLD_IDS = new Set([4028, 4029, 4030, 4031, 4032, 4033, 4035]);
-
   const CATEGORY_OPTIONS = [
     { value: "DutyRoulette", zh: "随机任务" },
     { value: "Dungeons", zh: "迷宫挑战" },
@@ -173,11 +171,6 @@
     return `${API_BASE}/api/listing/${encodeURIComponent(id)}`;
   }
 
-  function isCnWorldId(worldId) {
-    const id = Number(worldId);
-    return Number.isSafeInteger(id) && CN_WORLD_IDS.has(id);
-  }
-
   function isCnDatacenter(value) {
     const normalized = normalizeDatacenter(value);
     return DATACENTER_OPTIONS.some((datacenter) => datacenter.key === normalized);
@@ -220,10 +213,7 @@
     const byId = new Map();
     for (const raw of Array.isArray(rawItems) ? rawItems : []) {
       const listing = normalizeListing(raw);
-      const isCnListing = listing && listing.datacenter
-        ? isCnDatacenter(listing.datacenter)
-        : listing && isCnWorldId(listing.createdWorldId);
-      if (!listing || !isCnListing) continue;
+      if (!listing || !isCnDatacenter(listing.datacenter)) continue;
       const key = String(listing.id);
       const previous = byId.get(key);
       if (!previous || String(listing.updatedAt).localeCompare(String(previous.updatedAt)) > 0) {
@@ -1126,7 +1116,6 @@
     detailLabel,
     normalizeDatacenter,
     datacenterVariants,
-    isCnWorldId,
     isCnDatacenter,
     isNetworkError,
     normalizeListing,

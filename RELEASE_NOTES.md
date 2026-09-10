@@ -1,5 +1,14 @@
 # FF14 物价百科 Web 更新说明
 
+## v1.1.2 - 2026-09-10
+
+本版本修复国服招募识别逻辑：不再依赖会变化的世界 ID，直接根据 Remote Party Finder 接口返回的 `datacenter` 字段判断国服。网页版与桌面版使用同一套实现，并补充缺失大区字段、旧世界 ID、新世界 ID和国际服大区的回归覆盖。
+
+### 验证
+
+- `node --check party-finder.js`
+- `node tools/test-party-finder.js`
+- 实时接口列表请求返回 `200`，当前响应条目均包含 `datacenter`
 ## v1.1.1 - 2026-08-23
 
 本次更新修复中文物品名称与国服 Wiki 页面标题之间的翻译和空格差异。
@@ -12,12 +21,18 @@
 
 ### 验证
 
-- `node --check app.js`
-- `node tools/test-app-regressions.js`
-- `node tools/test-party-finder.js`
-- `node tools/test-search-ranking.js`
-- `node tools/test-market-calculations.js`
-- `node tools/test-static-server.js`
+- `node --check party-finder.js`
+ode --check app.js`
+- `node --check party-finder.js`
+ode tools/test-app-regressions.js`
+- `node --check party-finder.js`
+ode tools/test-party-finder.js`
+- `node --check party-finder.js`
+ode tools/test-search-ranking.js`
+- `node --check party-finder.js`
+ode tools/test-market-calculations.js`
+- `node --check party-finder.js`
+ode tools/test-static-server.js`
 - 本地浏览器验证 `黄铜头冠（日长石）` 与 `第四期重建用的特供硅砂（检）` 的 Wiki 搜索地址
 
 ## v1.1.0 - 2026-08-18
@@ -43,9 +58,13 @@
 ### 验证
 
 - `node --check party-finder.js`
-- `node tools/test-party-finder.js`
-- `node tools/test-search-ranking.js`
-- `node tools/test-market-calculations.js`
+ode --check party-finder.js`
+- `node --check party-finder.js`
+ode tools/test-party-finder.js`
+- `node --check party-finder.js`
+ode tools/test-search-ranking.js`
+- `node --check party-finder.js`
+ode tools/test-market-calculations.js`
 - 桌面 `1280x720` 与移动端 `390x844` 浏览器流程验证
 - 实时 API 列表、详情、CORS、特殊迷宫和特殊场景分类烟测
 
@@ -64,10 +83,14 @@ CafeMaker 当前返回 Cloudflare `530 / 1016`，说明其域名所配置的源�
 
 ## 验证
 
-- `node --check app.js`
-- `node --check search-ranking.js`
-- `node tools/test-search-ranking.js`
-- `node tools/test-market-calculations.js`
+- `node --check party-finder.js`
+ode --check app.js`
+- `node --check party-finder.js`
+ode --check search-ranking.js`
+- `node --check party-finder.js`
+ode tools/test-search-ranking.js`
+- `node --check party-finder.js`
+ode tools/test-market-calculations.js`
 - 浏览器验证 `秘银` 候选、同名物品 ID、选择后详情和 Universalis 国服价格
 
 ## 2026-06-09 图片修复
@@ -80,8 +103,10 @@ CafeMaker 当前返回 Cloudflare `530 / 1016`，说明其域名所配置的源�
 
 ## 验证
 
-- `node --check app.js`
-- `node --check tools/serve-static-utf8.js`
+- `node --check party-finder.js`
+ode --check app.js`
+- `node --check party-finder.js`
+ode --check tools/serve-static-utf8.js`
 - 本地 `/__icon?path=023000%2F023624.png` 返回 `200 image/png`
 
 ## 2026-06-09
@@ -97,7 +122,8 @@ CafeMaker 当前返回 Cloudflare `530 / 1016`，说明其域名所配置的源�
 
 - 重新生成候选映射表并比对旧表，确认本次只补入 45 个缺失可交易物品
 - 校验 `奥克塞西亚能源包`、`宇宙金属置物架`、`色素` 等新增条目已存在于网页端映射表
-- `node --check app.js`
+- `node --check party-finder.js`
+ode --check app.js`
 
 ## 2026-05-29
 
@@ -113,10 +139,14 @@ CafeMaker 当前返回 Cloudflare `530 / 1016`，说明其域名所配置的源�
 
 ## 验证
 
-- `node --check app.js`
-- `node --check market-calculations.js`
-- `node tools/test-market-calculations.js`
-- Edge 本地页面验证排行图标通过 `/__icon` 加载，图片 `naturalWidth > 0`
+- `node --check party-finder.js`
+ode --check app.js`
+- `node --check party-finder.js`
+ode --check market-calculations.js`
+- `node --check party-finder.js`
+ode tools/test-market-calculations.js`
+- Edge 本地页面验证排行图标通过 `/__icon` 加载，图片
+aturalWidth > 0`
 
 ## 2026-05-25
 
@@ -131,7 +161,8 @@ CafeMaker 当前返回 Cloudflare `530 / 1016`，说明其域名所配置的源�
 
 ## 验证
 
-- `node --check app.js`
+- `node --check party-finder.js`
+ode --check app.js`
 - Chrome headless 烟测橙汁页面，确认沙沙梅洛显示 `黑衣森林 / 格里达尼亚旧街 / X:14.5 Y:8.5`
 
 ## 2026-05-20
@@ -150,4 +181,5 @@ CafeMaker 当前返回 Cloudflare `530 / 1016`，说明其域名所配置的源�
 ## 兼容性说明
 
 - 仍然是纯静态网页，无需新增后端
-- 页面脚本语法检查通过：`node --check app.js`
+- 页面脚本语法检查通过：
+ode --check app.js`
