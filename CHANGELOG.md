@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.4 - 2026-09-18
+
+Maintenance & refactor release — no user-facing feature changes.
+
+- **ES-module split**: the 4,171-line `app.js` was broken into 14 focused modules under `js/` (state, utils, net, debug-log, theme, search-history, item-mapping, wiki, market, npc-shops, quest, sales-ranking, recipe-profit, search). `app.js` is now a ~180-line entry point; `index.html` loads it as `type="module"`. All module wiring is acyclic.
+- **CN-name aliases moved to data**: hardcoded `KNOWN_ITEM_ALIASES` entries moved into `data/item_aliases.json`, loaded at runtime via `registerItemAliases`. A naming/whitespace discrepancy is now a data edit, not a code release.
+- **Version single-sourcing**: added `version.json` + `tools/sync-version.js`; bumping one file syncs the version into `index.html` and `package.json`.
+- **`npm test` / `npm run serve`**: `package.json` now runs all six node regression suites and a local preview server.
+- **`update_mapping.bat`**: one-command regeneration of `data/item_mapping.min.json` after a CN game update.
+- **Preview server**: `tools/serve-static-utf8.js` now serves any `js/*.js` module plus `data/item_aliases.json`.
+- **Moved-path fix**: `tools/ItemMappingBuilder` resolves its output to the repo `data/` folder instead of a hardcoded absolute path.
+- Local-only folders (`promo/`, `project-control/`, `online-hightea.html`, `.deepseek-harness/`, `node_modules/`) are git-ignored.
+
 ## v1.1.3
 
 - Preserve unknown HQ capability for all local-mapping and fallback items instead of treating missing metadata as NQ-only.

@@ -1,4 +1,4 @@
-# FF14 物价百科 Web v1.1.3
+# FF14 物价百科 Web v1.1.4
 
 纯静态网页版本，支持中文搜索、国服价格查询和国服 Wiki 词条直达。
 
@@ -90,8 +90,8 @@
 ## 本地预览
 
 ```powershell
-Set-Location 'E:\study\ff14网页'
-node tools/serve-static-utf8.js 4173
+npm run serve
+# 或：node tools/serve-static-utf8.js 4173
 ```
 
 打开：
@@ -102,14 +102,51 @@ http://127.0.0.1:4173
 
 ## 本地验证
 
+一条命令跑全部前端回归（6 个 Node 测试套件）：
+
+```powershell
+npm test
+```
+
+或直接逐条：
+
 ```powershell
 node --check app.js
-node --check party-finder.js
 node tools/test-app-regressions.js
 node tools/test-static-server.js
 node tools/test-party-finder.js
 node tools/test-search-ranking.js
 node tools/test-market-calculations.js
+node tools/test-market-quality.js
+```
+
+## 版本发布
+
+版本号集中在 `version.json`，改完一条命令同步到 `index.html` / `package.json`：
+
+```powershell
+node tools/sync-version.js
+```
+
+国服版本更新后重新生成双语映射表（自动定位本仓库 `data/` 目录）：
+
+```bat
+update_mapping.bat [sqpack路径]
+```
+
+## 项目结构
+
+```text
+ff14网页/
+  js/                          # ES 模块（自 app.js 拆出）
+  data/item_mapping.min.json   # 双语物品映射
+  data/item_aliases.json       # 国服译名差异别名表（运行时加载）
+  index.html                   # 入口（type="module" 加载 app.js）
+  app.js                       # 入口模块
+  party-finder.js / .css       # 招募（独立 UMD）
+  search-ranking.js            # 本地排序（独立 UMD）
+  market-calculations.js       # 利润计算（独立 UMD）
+  version.json                 # 单一版本号来源
 ```
 
 ## 部署

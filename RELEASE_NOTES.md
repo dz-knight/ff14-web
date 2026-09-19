@@ -1,5 +1,33 @@
 # FF14 物价百科 Web 更新说明
 
+## v1.1.4
+
+维护与重构版本：前端代码结构整理 + 维护工具链就位，无面向用户的功能变化。
+
+### 主要变化
+
+- **前端拆分为 ES 模块**：原 4,171 行单文件 `app.js` 拆成 `js/` 下 14 个职责单一的模块，`app.js` 变为约 180 行的入口；`index.html` 以 `type="module"` 加载。模块间为单向依赖，无循环。
+- **国服译名差异改为数据维护**：原先硬编码在代码里的物品别名移入 `data/item_aliases.json`，运行时经 `registerItemAliases` 加载。今后遇到国服译名/括号空格差异，**改数据文件即可，不必发新版**。
+- **版本号单一来源**：新增 `version.json` + `tools/sync-version.js`。
+- **`npm test` / `npm run serve`**：新增 `package.json`，一条命令跑全部 6 个 Node 回归套件或本地预览。
+- **`update_mapping.bat`**：国服版本更新后一键重新生成 `data/item_mapping.min.json`，输出自动定位到本仓库 `data/`。
+- **预览服务器**：`tools/serve-static-utf8.js` 放行 `js/*.js` 与 `data/item_aliases.json`。
+
+### 兼容性
+
+- 桌面版（`ff14-`）同步做了同样的模块拆分，行为一致。
+- 招募、本地排序、利润计算仍为独立 UMD 脚本，未改动。
+
+### 验证
+
+- `npm test`：6 个 Node 回归套件全部通过（含 17,323 条映射物品的品质覆盖）。
+- `node --check`：全部 `js/*.js` 与 `app.js` 语法通过；模块 import 图经 Node 模拟加载验证无缺失/无循环。
+
+### 使用与限制
+
+- 译名/括号空格类问题今后优先改 `data/item_aliases.json`；仅当需要全新解析逻辑时才改代码。
+- 市场价格仍依赖 Universalis 玩家上传数据；第三方接口可用性不在本版本承诺范围。
+
 ## v1.1.3
 
 本版本同步修复网页版和桌面版整类 HQ / 非 HQ 筛选问题，不对高山茶或其他单个物品设置白名单。
