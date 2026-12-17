@@ -1,6 +1,6 @@
 import { ENCYCLOPEDIA_API, SEARCH_RESULT_LIMIT, SEARCH_REMOTE_TIMEOUT_MS, WIKI_RESOLVER_TIMEOUT_MS } from "./state.js";
 import { debugLog } from "./debug-log.js";
-import { fetchJson } from "./net.js";
+import { fetchJson, fetchStaticData } from "./net.js";
 import { KNOWN_ITEM_ALIASES_BY_ID, NORMALIZED_KNOWN_ITEM_ALIASES, registerItemAliases, state } from "./state.js";
 import { normalizeIconPath, normalizeSearchKey } from "./utils.js";
 import { buildWikiSearchUrl, formatWikiSearchQuery } from "./wiki.js";
@@ -24,9 +24,19 @@ async function loadItemAliases() {
 }
 
 export async function loadItemMapping() {
-  await loadItemAliases();
+  if (state.itemMappingEntries?.length) return;
+  if (!state.mappingRequest) {
+    state.mappingRequest = populateMapping().finally(() => { state.mappingRequest = null; });
+  }
+  return state.mappingRequest;
+}
+
+async function populateMapping() {
   try {
-    const payload = await fetchJson(ITEM_MAPPING_URL);
+    const [payload] = await Promise.all([
+      fetchStaticData(ITEM_MAPPING_URL, data => Array.isArray(data?.Entries ?? data?.entries) && (data.Entries ?? data.entries).length > 0),
+      loadItemAliases(),
+    ]);
     const entries = Array.isArray(payload?.entries) ? payload.entries : (Array.isArray(payload?.Entries) ? payload.Entries : []);
     state.itemMappingEntries = entries
       .map(normalizeMappingEntry)
@@ -60,12 +70,14 @@ export async function loadItemMapping() {
       }
     }
 
+    if (!state.itemMappingEntries.length) throw new Error("物品表为空");
     debugLog(`[mapping] loaded entries=${state.itemMappingEntries.length}`);
   } catch (error) {
     state.itemMappingEntries = [];
     state.itemMappingExact = new Map();
     state.itemMappingById = new Map();
     debugLog(`[mapping] load-failed error=${error?.message || error}`);
+    throw new Error("中文物品表下载失败，请检查连接后重新搜索。");
   }
 }
 

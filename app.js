@@ -127,10 +127,13 @@ async function bootstrap() {
 
   try {
     setBootStatus("正在载入双语映射与区服数据");
-    await loadItemMapping();
+    const startToken = state.searchToken;
+    // Start both requests immediately. Search and history use the same pending promise.
+    const mapping = loadItemMapping().catch(error => error);
     let marketMetadataError = null;
     try {
-      await loadMarketMetadata();
+      state.worldRequest = loadMarketMetadata();
+      await state.worldRequest;
     } catch (error) {
       marketMetadataError = error;
       state.worlds = [];
@@ -138,7 +141,12 @@ async function bootstrap() {
       state.worldMap = new Map();
       debugLog(`[marketMetadata:failed] error=${error?.message || error}`);
     }
+    state.worldRequest = null;
     renderRegionFilters(getMarketRegionOptions());
+    if (state.searchToken !== startToken) return;
+    const mappingError = await mapping;
+    if (state.searchToken !== startToken) return;
+    if (mappingError) throw mappingError;
     const cnWorldCount = state.dataCenters.reduce((sum, entry) => sum + entry.worlds.length, 0);
     setBootStatus(marketMetadataError
       ? `区服数据暂不可用，双语映射 ${state.itemMappingEntries?.length || 0} 条仍可查询`

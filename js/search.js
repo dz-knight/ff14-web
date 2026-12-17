@@ -1,7 +1,7 @@
 import { getCatalogDetails } from "./catalog.js";
 import { ENCYCLOPEDIA_API, SEARCH_RESULT_LIMIT, MAX_SEARCH_QUERY_LENGTH } from "./state.js";
 import { debugLog } from "./debug-log.js";
-import { buildResolvedAliasItems, getItem, getItemAliasMeta, getPreferredItemName, rememberResolvedAlias, resolveKnownItemAlias, searchItems, searchItemsFromMapping } from "./item-mapping.js";
+import { loadItemMapping, buildResolvedAliasItems, getItem, getItemAliasMeta, getPreferredItemName, rememberResolvedAlias, resolveKnownItemAlias, searchItems, searchItemsFromMapping } from "./item-mapping.js";
 import { getMarketRows, renderMarketOverview, renderPriceTable } from "./market.js";
 import { fetchJson } from "./net.js";
 import { collectShopSources, getGilShopIds, getShopSources } from "./npc-shops.js";
@@ -41,6 +41,8 @@ export function setBootStatus(text) {
 export async function loadItemPage(itemId, { replace = false } = {}) {
   const loadToken = ++state.entityLoadToken;
   setBootStatus(`正在载入物品 #${itemId}`);
+  if (state.worldRequest) await state.worldRequest.catch(() => {});
+  if (loadToken !== state.entityLoadToken) return;
   const item = await getItem(itemId);
   if (loadToken !== state.entityLoadToken) {
     return;
@@ -82,6 +84,7 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
     renderPriceTable();
   });
 
+  if (aliasMeta?.fast) setBootStatus(`已找到${getPreferredItemName(item)}，正在载入配方与商店`);
   const local = aliasMeta?.fast ? await getCatalogDetails(itemId, FETCH_LIMITS).catch(error => {
     console.error("本地配方与商店资料加载失败", error);
     return null;
@@ -178,12 +181,22 @@ export async function performSearch(keyword, { replace = false } = {}) {
     return;
   }
 
+  if (state.searchTimer) window.clearTimeout(state.searchTimer);
   setSearchButtonBusy(true);
   setLoadingState(keyword);
   const token = ++state.searchToken;
   state.entityLoadToken += 1;
 
   try {
+    if (state.itemMappingEntries?.length === 0 || state.mappingRequest) {
+      setBootStatus("正在下载中文物品表，完成后将自动搜索");
+      await loadItemMapping();
+      if (token !== state.searchToken) return;
+    }
+    if (state.worldRequest) {
+      await state.worldRequest.catch(() => {});
+      if (token !== state.searchToken) return;
+    }
     const exactAlias = resolveKnownItemAlias(keyword);
     if (exactAlias) {
       const fastResults = searchEntitiesFromKnownAlias(keyword, exactAlias);
@@ -271,6 +284,7 @@ export async function performSearch(keyword, { replace = false } = {}) {
   } catch (error) {
     console.error(error);
     if (token === state.searchToken) {
+      if (state.itemMappingEntries?.length === 0) setBootStatus("物品表下载失败，请重新搜索");
       renderLoadError(error);
     }
   } finally {
@@ -302,6 +316,12 @@ export function handleSearchInput(keyword) {
 
   state.searchTimer = window.setTimeout(async () => {
     try {
+      if (state.mappingRequest) {
+        await state.mappingRequest;
+        if (token !== state.searchToken) return;
+        renderSearchResults(rankSearchResults(mapItemsToSearchEntities(searchItemsFromMapping(keyword)), keyword));
+        setBootStatus("物品表已载入，请选择搜索结果");
+      }
       const results = await searchEntities(keyword, { allowDeepFallback: false });
       if (token !== state.searchToken) {
         return;

@@ -1,4 +1,4 @@
-import { fetchJson } from "./net.js";
+import { fetchStaticData } from "./net.js";
 import { state } from "./state.js";
 import { formatNpcCoordinate } from "./utils.js";
 
@@ -39,7 +39,7 @@ function expandRecipe([ID, result, AmountResult, job, level, materials], names) 
 }
 
 export async function getCatalogDetails(id, limits) {
-  pending ??= fetchJson("./data/catalog.min.json?v=1.1.5").then(indexCatalog).catch(error => {
+  pending ??= fetchStaticData("./data/catalog.min.json?v=1.1.5", data => data?.version === 1 && data.recipes?.length).then(indexCatalog).catch(error => {
     pending = null;
     throw error;
   });

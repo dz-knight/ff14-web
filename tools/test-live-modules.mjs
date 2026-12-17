@@ -14,6 +14,21 @@ const { getLowestMarketPrice } = await import("../js/recipe-profit.js");
 const { fetchJson } = await import("../js/net.js");
 
 globalThis.fetch = async url => Response.json(JSON.parse(fs.readFileSync(new URL("../" + url, import.meta.url), "utf8")));
+const { loadItemMapping, resolveKnownItemAlias } = await import("../js/item-mapping.js");
+const readAsset = globalThis.fetch;
+let downloads = 0;
+globalThis.fetch = async (url, options) => {
+  if (url.includes("item_mapping")) {
+    downloads++;
+    if (downloads === 1) throw new TypeError("connection reset");
+  }
+  return readAsset(url, options);
+};
+await loadItemMapping();
+assert.equal(resolveKnownItemAlias("高山茶")?.itemId, 36060, "Chinese search must recover after an interrupted download");
+assert.equal(resolveKnownItemAlias("秘银矿")?.itemId, 5114);
+assert.equal(downloads, 2);
+globalThis.fetch = readAsset;
 const salad = await getCatalogDetails(4682, FETCH_LIMITS);
 assert.equal(salad.craft[0].ID, 931);
 assert.equal(salad.craft[0].AmountResult, 3);
