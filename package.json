@@ -1,10 +1,10 @@
 {
   "name": "ff14-market-web",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "description": "FF14 Market Encyclopedia - static web edition (GitHub Pages)",
   "scripts": {
-    "test": "node tools/test-app-regressions.js && node tools/test-static-server.js && node tools/test-party-finder.js && node tools/test-search-ranking.js && node tools/test-market-calculations.js && node tools/test-market-quality.js",
+    "test": "node tools/test-app-regressions.js && node tools/test-static-server.js && node tools/test-party-finder.js && node tools/test-search-ranking.js && node tools/test-market-calculations.js && node tools/test-market-quality.js && node tools/test-live-modules.mjs",
     "serve": "node tools/serve-static-utf8.js 4173"
   }
 }

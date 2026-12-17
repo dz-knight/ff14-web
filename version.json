@@ -1,6 +1,6 @@
 {
-  "version": "1.1.4",
+  "version": "1.1.5",
   "name": "FF14 Market Encyclopedia (Web)",
-  "releaseTag": "v1.1.4",
+  "releaseTag": "v1.1.5",
   "notes": "Single source of truth for the release version. Bump ONLY this file, then run `node tools/sync-version.js` to push it into index.html and package.json."
 }
