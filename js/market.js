@@ -79,10 +79,11 @@ export function syncSalesRankingScopeOptions() {
     state.salesRankingScope = options[0].value;
   }
   dom.salesRankingScope.value = state.salesRankingScope;
-  renderSalesRankingIdle();
+  if (!state.currentSalesRanking && !dom.salesRankingButton?.disabled) renderSalesRankingIdle();
 }
 
 export async function getMarketRows(itemId) {
+  if (state.worldRequest) await state.worldRequest;
   const cached = state.caches.market.get(itemId);
   if (cached && Date.now() - cached.loadedAt < MARKET_CACHE_TTL_MS) {
     return cached.promise;

@@ -1,14 +1,14 @@
 import { getCatalogDetails } from "./catalog.js";
 import { ENCYCLOPEDIA_API, SEARCH_RESULT_LIMIT, MAX_SEARCH_QUERY_LENGTH } from "./state.js";
 import { debugLog } from "./debug-log.js";
-import { loadItemMapping, buildResolvedAliasItems, getItem, getItemAliasMeta, getPreferredItemName, rememberResolvedAlias, resolveKnownItemAlias, searchItems, searchItemsFromMapping } from "./item-mapping.js";
+import { prepareSearch, buildResolvedAliasItems, getItem, getItemAliasMeta, getPreferredItemName, rememberResolvedAlias, resolveKnownItemAlias, searchItems, searchItemsFromMapping } from "./item-mapping.js";
 import { getMarketRows, renderMarketOverview, renderPriceTable } from "./market.js";
 import { fetchJson } from "./net.js";
 import { collectShopSources, getGilShopIds, getShopSources } from "./npc-shops.js";
 import { getQuest, getQuestChainData, parseQuestSearchIntent, renderQuestOverview, renderQuestPanels, renderQuestReferenceCard, searchQuests } from "./quest.js";
 import { getDefaultRecipeProfitScopeValue, getRecipeProfitScopeOptions } from "./recipe-profit.js";
 import { saveSearchHistory } from "./search-history.js";
-import { FETCH_LIMITS, dom, recipeColumns, state } from "./state.js";
+import { FETCH_LIMITS, dom, recipeColumns, registerItemAliases, state } from "./state.js";
 import { collectRecipeIngredients, escapeHtml, flattenLinkObject, flattenLinkValues, formatNumber, normalizeSearchKey, summarizeSourceLinks, uniqueNumbers, wrapCard } from "./utils.js";
 import { buildWikiSearchUrl, openWikiSearch, renderBackgroundIconStyle, renderExternalButton, renderOverviewIcon, renderRouteLink, renderWikiOpenButton, toIconUrl } from "./wiki.js";
 
@@ -41,7 +41,17 @@ export function setBootStatus(text) {
 export async function loadItemPage(itemId, { replace = false } = {}) {
   const loadToken = ++state.entityLoadToken;
   setBootStatus(`正在载入物品 #${itemId}`);
-  if (state.worldRequest) await state.worldRequest.catch(() => {});
+  if (state.itemMappingById && !getItemAliasMeta(itemId) && !state.itemMappingEntries?.length) {
+    // Direct IDs can be resolved by the small detail shard without waiting for every name.
+    const direct = getCatalogDetails(itemId, FETCH_LIMITS).then(({ detail, aliases }) => {
+      if (!detail?.[3]) return state.mappingRequest;
+      registerItemAliases(aliases);
+      if (!getItemAliasMeta(itemId)) {
+        state.itemMappingById.set(itemId, { itemId, name: detail[3], fast: true });
+      }
+    });
+    await (state.mappingRequest ? Promise.any([state.mappingRequest, direct]) : direct).catch(() => {});
+  }
   if (loadToken !== state.entityLoadToken) return;
   const item = await getItem(itemId);
   if (loadToken !== state.entityLoadToken) {
@@ -69,7 +79,9 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
   const gatherIds = gatheringItemIds.slice(0, FETCH_LIMITS.gatherItems);
   const aliasMeta = getItemAliasMeta(itemId);
   const shouldSkipRelatedQuestSearch = !!aliasMeta?.fast || !Object.keys(links || {}).length;
-  const marketRowsPromise = getMarketRows(itemId);
+  const marketRowsPromise = Promise.resolve(state.worldRequest).then(() =>
+    loadToken === state.entityLoadToken ? getMarketRows(itemId) : []
+  );
   marketRowsPromise.then((marketRows) => {
     if (loadToken !== state.entityLoadToken) return;
     state.marketStatus = marketRows.every(row => row.fetchFailed) ? "error" : "ready";
@@ -84,13 +96,21 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
     renderPriceTable();
   });
 
-  if (aliasMeta?.fast) setBootStatus(`已找到${getPreferredItemName(item)}，正在载入配方与商店`);
+  if (aliasMeta?.fast) {
+    setBootStatus(`已载入：${getPreferredItemName(item)}`);
+    setSearchButtonBusy(false);
+  }
   const local = aliasMeta?.fast ? await getCatalogDetails(itemId, FETCH_LIMITS).catch(error => {
     console.error("本地配方与商店资料加载失败", error);
     return null;
   }) : null;
   if (loadToken !== state.entityLoadToken) return;
   if (local) {
+    if (local.detail) {
+      const [english, icon, description] = local.detail;
+      Object.assign(item, { Name_en: english, Icon: icon, Description: description });
+      renderItemOverview(item);
+    }
     const enriched = {
       ...item, localCatalog: true, PriceMid: local.price,
       GameContentLinks: { ...links, GilShopItem: local.shopIds },
@@ -98,10 +118,6 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
     renderObtainPanel(enriched, [], [], local.usage, local.usageCount, local.craftCount, [], local.vendors);
     renderCraftPanel(local.craft, local.craftCount, []);
     renderUsagePanel(local.usage, local.usageCount, item.ID);
-    await marketRowsPromise;
-    if (loadToken === state.entityLoadToken) {
-      setBootStatus(state.marketStatus === "error" ? "市场价格读取失败，请重新查询" : `已载入：${getPreferredItemName(item)}`);
-    }
     return;
   }
   if (aliasMeta?.fast) {
@@ -111,8 +127,7 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
     return;
   }
 
-  const [, craftRecipes, usageRecipes, gatherData, relatedQuests, shopSources] = await Promise.all([
-    marketRowsPromise,
+  const [craftRecipes, usageRecipes, gatherData, relatedQuests, shopSources] = await Promise.all([
     Promise.all(craftIds.map((id) => getRecipe(id))),
     Promise.all(limitedUsageRecipeIds.map((id) => getRecipe(id))),
     Promise.all(gatherIds.map((id) => getGatheringEntry(id))),
@@ -188,13 +203,9 @@ export async function performSearch(keyword, { replace = false } = {}) {
   state.entityLoadToken += 1;
 
   try {
-    if (state.itemMappingEntries?.length === 0 || state.mappingRequest) {
-      setBootStatus("正在下载中文物品表，完成后将自动搜索");
-      await loadItemMapping();
-      if (token !== state.searchToken) return;
-    }
-    if (state.worldRequest) {
-      await state.worldRequest.catch(() => {});
+    if (state.itemMappingById && !/^(任务|quest|q)[:：# ]/i.test(keyword)) {
+      if (!state.itemMappingEntries?.length) setBootStatus("正在检索中文物品");
+      await prepareSearch(keyword);
       if (token !== state.searchToken) return;
     }
     const exactAlias = resolveKnownItemAlias(keyword);
@@ -263,7 +274,15 @@ export async function performSearch(keyword, { replace = false } = {}) {
     if (localResults.length) {
       renderSearchResults(localResults);
       renderAmbiguousSearchResult(keyword, localResults);
-      setBootStatus(`已找到 ${localResults.length} 条本地物品结果，正在补充任务结果`);
+      setBootStatus(`已找到 ${localResults.length} 条本地物品结果`);
+      setSearchButtonBusy(false);
+      if (state.mappingRequest) {
+        await state.mappingRequest.catch(() => {});
+        if (token !== state.searchToken) return;
+        const complete = rankSearchResults(mapItemsToSearchEntities(searchItemsFromMapping(keyword)), keyword);
+        renderSearchResults(complete);
+        renderAmbiguousSearchResult(keyword, complete);
+      }
     }
 
     const results = await searchEntities(keyword, { allowDeepFallback: true });
@@ -284,7 +303,7 @@ export async function performSearch(keyword, { replace = false } = {}) {
   } catch (error) {
     console.error(error);
     if (token === state.searchToken) {
-      if (state.itemMappingEntries?.length === 0) setBootStatus("物品表下载失败，请重新搜索");
+      setBootStatus(state.itemMappingEntries?.length === 0 ? "物品表下载失败，请重新搜索" : "查询失败，请重试");
       renderLoadError(error);
     }
   } finally {
@@ -316,11 +335,17 @@ export function handleSearchInput(keyword) {
 
   state.searchTimer = window.setTimeout(async () => {
     try {
+      if (!state.itemMappingEntries?.length || /[a-z]/i.test(keyword)) {
+        await prepareSearch(keyword);
+        if (token !== state.searchToken) return;
+        renderSearchResults(rankSearchResults(mapItemsToSearchEntities(searchItemsFromMapping(keyword)), keyword));
+        setBootStatus("物品表已载入，请选择搜索结果");
+      }
+      if (resolveKnownItemAlias(keyword)) return;
       if (state.mappingRequest) {
         await state.mappingRequest;
         if (token !== state.searchToken) return;
         renderSearchResults(rankSearchResults(mapItemsToSearchEntities(searchItemsFromMapping(keyword)), keyword));
-        setBootStatus("物品表已载入，请选择搜索结果");
       }
       const results = await searchEntities(keyword, { allowDeepFallback: false });
       if (token !== state.searchToken) {
@@ -493,7 +518,15 @@ export function renderSearchResults(results) {
     const typeLabel = entry.type === "quest" ? "任务" : entry.type === "wiki" ? "Wiki" : "物品";
 
     const iconUrl = toIconUrl(entry.icon);
-    icon.style.backgroundImage = iconUrl ? `url("${iconUrl}")` : "";
+    if (iconUrl) {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = iconUrl;
+      img.style.cssText = "width:100%;height:100%;object-fit:contain";
+      img.onerror = () => img.remove();
+      icon.appendChild(img);
+    }
     name.textContent = entry.name;
     meta.textContent = `${typeLabel} · ${entry.subtitle}`;
 

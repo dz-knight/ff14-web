@@ -65,7 +65,7 @@ export async function fetchJson(url, options = {}) {
 export async function fetchStaticData(url, validate) {
   for (const cache of ["force-cache", "reload"]) {
     try {
-      const data = await fetchJson(url, { cache, timeoutMs: 120000 });
+      const data = await fetchJson(url, { cache, timeoutMs: 20000 });
       if (validate(data)) return data;
       throw new Error("静态资料内容不完整");
     } catch (error) {

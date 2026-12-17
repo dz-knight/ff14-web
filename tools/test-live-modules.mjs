@@ -14,11 +14,11 @@ const { getLowestMarketPrice } = await import("../js/recipe-profit.js");
 const { fetchJson } = await import("../js/net.js");
 
 globalThis.fetch = async url => Response.json(JSON.parse(fs.readFileSync(new URL("../" + url, import.meta.url), "utf8")));
-const { loadItemMapping, resolveKnownItemAlias } = await import("../js/item-mapping.js");
+const { loadItemMapping, loadEnglishNames, resolveKnownItemAlias } = await import("../js/item-mapping.js");
 const readAsset = globalThis.fetch;
 let downloads = 0;
 globalThis.fetch = async (url, options) => {
-  if (url.includes("item_mapping")) {
+  if (url.includes("/items.json")) {
     downloads++;
     if (downloads === 1) throw new TypeError("connection reset");
   }
@@ -29,7 +29,11 @@ assert.equal(resolveKnownItemAlias("高山茶")?.itemId, 36060, "Chinese search 
 assert.equal(resolveKnownItemAlias("秘银矿")?.itemId, 5114);
 assert.equal(downloads, 2);
 globalThis.fetch = readAsset;
+await loadEnglishNames();
+assert.equal(resolveKnownItemAlias("Tsai tou Vounou").itemId, 36060);
+assert.equal(resolveKnownItemAlias("第四期重建用的特供硅砂（检）").itemId, 31999);
 const salad = await getCatalogDetails(4682, FETCH_LIMITS);
+assert.equal(salad.detail[3], "高山萝卜沙拉");
 assert.equal(salad.craft[0].ID, 931);
 assert.equal(salad.craft[0].AmountResult, 3);
 assert.equal(salad.craft[0].ItemIngredient7TargetID, 7);

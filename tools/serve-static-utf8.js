@@ -63,7 +63,8 @@ function resolveRequestPath(url) {
     publicPath.startsWith("js/") &&
     publicPath.endsWith(".js") &&
     !publicPath.includes("..");
-  if (!publicFiles.has(publicPath) && !isModuleFile) return null;
+  const webData = /^data\/web\/(?:manifest|items|english|(?:prefix|detail)-\d{1,2})\.json$/.test(publicPath);
+  if (!publicFiles.has(publicPath) && !isModuleFile && !webData) return null;
   return resolved;
 }
 

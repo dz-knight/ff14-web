@@ -1,89 +1,103 @@
+import { readAsset } from "./data-cache.js";
 import { ENCYCLOPEDIA_API, SEARCH_RESULT_LIMIT, SEARCH_REMOTE_TIMEOUT_MS, WIKI_RESOLVER_TIMEOUT_MS } from "./state.js";
 import { debugLog } from "./debug-log.js";
-import { fetchJson, fetchStaticData } from "./net.js";
+import { fetchJson } from "./net.js";
 import { KNOWN_ITEM_ALIASES_BY_ID, NORMALIZED_KNOWN_ITEM_ALIASES, registerItemAliases, state } from "./state.js";
 import { normalizeIconPath, normalizeSearchKey } from "./utils.js";
 import { buildWikiSearchUrl, formatWikiSearchQuery } from "./wiki.js";
 
-export const ITEM_MAPPING_URL = "./data/item_mapping.min.json?v=1.1.5";
-export const ITEM_ALIASES_URL = "./data/item_aliases.json?v=20260918-v1";
+const validNames = data => Array.isArray(data?.names) && data.names.length > 0
+  && data.names.every(row => Number.isSafeInteger(row?.[0]) && row[1]);
 
-// Load the extra CN-name aliases from data/item_aliases.json and register them
-// into the runtime alias indexes, so a naming discrepancy is fixed by editing
-// data rather than shipping a new build.
-async function loadItemAliases() {
-  try {
-    const payload = await fetchJson(ITEM_ALIASES_URL);
-    const aliases = payload?.aliases && typeof payload.aliases === "object" ? payload.aliases : {};
-    registerItemAliases(aliases);
-    debugLog(`[aliases] loaded count=${Object.keys(aliases).length}`);
-  } catch (error) {
-    // The alias file is optional — the app still works without it.
-    debugLog(`[aliases] load-failed error=${error?.message || error}`);
+function addName(name, alias) {
+  const key = normalizeSearchKey(name);
+  if (!key) return;
+  const matches = state.itemMappingExact.get(key) || [];
+  if (!matches.some(entry => entry.itemId === alias.itemId)) matches.push(alias);
+  state.itemMappingExact.set(key, matches);
+}
+
+function indexNames(data) {
+  registerItemAliases(data.aliases);
+  state.itemMappingEntries = data.names.map(normalizeMappingEntry);
+  state.prefixEntries = null;
+  state.itemMappingExact = new Map();
+  state.itemMappingById = new Map();
+  for (const { itemId, zhName, iconPath } of state.itemMappingEntries) {
+    const alias = { itemId, name: zhName, icon: iconPath, fast: true };
+    state.itemMappingById.set(itemId, alias);
+    addName(zhName, alias);
   }
+  state.caches.search.clear();
 }
 
 export async function loadItemMapping() {
   if (state.itemMappingEntries?.length) return;
   if (!state.mappingRequest) {
-    state.mappingRequest = populateMapping().finally(() => { state.mappingRequest = null; });
+    state.mappingRequest = readAsset("items", validNames).then(indexNames).catch(() => {
+      state.itemMappingEntries = [];
+      throw new Error("中文物品表下载失败，请检查连接后重新搜索。");
+    }).finally(() => { state.mappingRequest = null; });
   }
   return state.mappingRequest;
 }
 
-async function populateMapping() {
-  try {
-    const [payload] = await Promise.all([
-      fetchStaticData(ITEM_MAPPING_URL, data => Array.isArray(data?.Entries ?? data?.entries) && (data.Entries ?? data.entries).length > 0),
-      loadItemAliases(),
-    ]);
-    const entries = Array.isArray(payload?.entries) ? payload.entries : (Array.isArray(payload?.Entries) ? payload.Entries : []);
-    state.itemMappingEntries = entries
-      .map(normalizeMappingEntry)
-      .filter((entry) => entry
-        && Number.isSafeInteger(entry.itemId)
-        && entry.itemId > 0
-        && (entry.zhName || entry.enName));
-    state.itemMappingExact = new Map();
-    state.itemMappingById = new Map();
-
-    for (const entry of state.itemMappingEntries) {
-      const { itemId, zhName, enName, zhDescription, iconPath } = entry;
-      const alias = {
-        itemId: Number(itemId),
-        name: String(zhName || ""),
-        englishName: String(enName || ""),
-        icon: normalizeIconPath(iconPath),
-        iconPath: String(iconPath || ""),
-        fast: true,
-        description: String(zhDescription || "该结果通过本地客户端双语映射表解析得到。"),
-      };
-      state.itemMappingById.set(alias.itemId, alias);
-
-      for (const key of [alias.name, alias.englishName]) {
-        const normalized = normalizeSearchKey(key);
-        if (!normalized) continue;
-        if (!state.itemMappingExact.has(normalized)) {
-          state.itemMappingExact.set(normalized, []);
-        }
-        state.itemMappingExact.get(normalized).push(alias);
-      }
+let english;
+export async function loadEnglishNames() {
+  await loadItemMapping();
+  english ??= readAsset("english", rows => Array.isArray(rows) && rows.length > 0).then(rows => {
+    const entries = new Map(state.itemMappingEntries.map(row => [row.itemId, row]));
+    for (const [id, name, icon] of rows) {
+      const alias = state.itemMappingById.get(id);
+      if (!alias) continue;
+      Object.assign(alias, { englishName: name, icon });
+      const resolved = state.resolvedAliases.get(id);
+      if (resolved && !resolved.icon) resolved.icon = icon;
+      Object.assign(entries.get(id), { enName: name, enKey: normalizeSearchKey(name), iconPath: icon });
+      addName(name, alias);
     }
+    state.caches.search.clear();
+  }).catch(error => { english = null; throw error; });
+  return english;
+}
 
-    if (!state.itemMappingEntries.length) throw new Error("物品表为空");
-    debugLog(`[mapping] loaded entries=${state.itemMappingEntries.length}`);
-  } catch (error) {
-    state.itemMappingEntries = [];
-    state.itemMappingExact = new Map();
-    state.itemMappingById = new Map();
-    debugLog(`[mapping] load-failed error=${error?.message || error}`);
-    throw new Error("中文物品表下载失败，请检查连接后重新搜索。");
-  }
+// On cold start, an exact Chinese name can resolve before the all-items index.
+export async function prepareSearch(keyword) {
+  const key = normalizeSearchKey(keyword);
+  if (/[a-z]/.test(key) && !/\p{Script=Han}/u.test(key)) return loadEnglishNames();
+  if (state.itemMappingEntries?.length || !key) return;
+  const full = loadItemMapping();
+  // Give IndexedDB a chance to resolve before starting a second download.
+  const ready = await Promise.race([
+    full.then(() => true, () => false),
+    new Promise(resolve => setTimeout(() => resolve(false), 100)),
+  ]);
+  if (ready) return;
+  const prefix = readAsset("prefix-" + (key.charCodeAt(0) % 32), validNames).then(data => {
+    if (state.itemMappingEntries?.length) return;
+    registerItemAliases(data.aliases);
+    const matches = data.names.filter(row => normalizeSearchKey(row[1]).startsWith(key));
+    if (!matches.length && !NORMALIZED_KNOWN_ITEM_ALIASES[key]) return full;
+    state.itemMappingExact ??= new Map();
+    state.prefixEntries ??= new Map();
+    for (const row of matches) {
+      const { itemId, zhName: name, iconPath } = normalizeMappingEntry(row);
+      const alias = { itemId, name, icon: iconPath, fast: true };
+      state.itemMappingById.set(itemId, alias);
+      addName(name, alias);
+    }
+    state.prefixEntries.set(key, matches.map(normalizeMappingEntry));
+  });
+  await Promise.any([full, prefix]).catch(() => full);
 }
 
 export function normalizeMappingEntry(entry) {
   if (Array.isArray(entry)) {
-    const [itemId, zhName, enName, iconPath] = entry;
+    const [itemId, zhName, third, path] = entry;
+    const compact = typeof third === "number";
+    const enName = compact ? "" : third;
+    const iconId = compact ? String(third).padStart(6, "0") : "";
+    const iconPath = compact ? `${iconId.slice(0, 3)}000/${iconId}.png` : path;
     return {
       itemId: Number(itemId),
       zhName: String(zhName || ""),
@@ -151,13 +165,14 @@ export function rememberResolvedAlias(keyword, resolved) {
 
 export function searchItemsFromMapping(keyword) {
   const normalized = normalizeSearchKey(keyword);
-  if (!normalized || !Array.isArray(state.itemMappingEntries) || !state.itemMappingEntries.length) {
+  const entries = state.itemMappingEntries?.length ? state.itemMappingEntries : state.prefixEntries?.get(normalized);
+  if (!normalized || !entries?.length) {
     return [];
   }
 
   const rankedRows = window.FF14SearchRanking?.rankLocalItems
-    ? window.FF14SearchRanking.rankLocalItems(state.itemMappingEntries, keyword, SEARCH_RESULT_LIMIT)
-    : state.itemMappingEntries
+    ? window.FF14SearchRanking.rankLocalItems(entries, keyword, SEARCH_RESULT_LIMIT)
+    : entries
       .filter((row) => normalizeSearchKey(row.zhName).includes(normalized) || normalizeSearchKey(row.enName).includes(normalized))
       .slice(0, SEARCH_RESULT_LIMIT);
 

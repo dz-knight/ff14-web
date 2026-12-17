@@ -126,35 +126,24 @@ async function bootstrap() {
   renderSearchHistory();
 
   try {
-    setBootStatus("正在载入双语映射与区服数据");
-    const startToken = state.searchToken;
-    // Start both requests immediately. Search and history use the same pending promise.
-    const mapping = loadItemMapping().catch(error => error);
-    let marketMetadataError = null;
-    try {
-      state.worldRequest = loadMarketMetadata();
-      await state.worldRequest;
-    } catch (error) {
-      marketMetadataError = error;
-      state.worlds = [];
-      state.dataCenters = [];
-      state.worldMap = new Map();
+    setBootStatus("可搜索物品，正在更新区服");
+    state.worldRequest = loadMarketMetadata().then(() => {
+      renderRegionFilters(getMarketRegionOptions());
+      for (const selector of document.querySelectorAll("[data-profit-scope-recipe-id]")) {
+        const selected = selector.value;
+        selector.innerHTML = dom.salesRankingScope.innerHTML;
+        selector.value = selected;
+      }
+    }).catch(error => {
       debugLog(`[marketMetadata:failed] error=${error?.message || error}`);
-    }
-    state.worldRequest = null;
-    renderRegionFilters(getMarketRegionOptions());
-    if (state.searchToken !== startToken) return;
-    const mappingError = await mapping;
-    if (state.searchToken !== startToken) return;
-    if (mappingError) throw mappingError;
-    const cnWorldCount = state.dataCenters.reduce((sum, entry) => sum + entry.worlds.length, 0);
-    setBootStatus(marketMetadataError
-      ? `区服数据暂不可用，双语映射 ${state.itemMappingEntries?.length || 0} 条仍可查询`
-      : `已载入国服 ${cnWorldCount} 个世界服，双语映射 ${state.itemMappingEntries?.length || 0} 条`);
+    }).finally(() => { state.worldRequest = null; });
+
+    // The landing item is known before any download. Full search builds in parallel.
+    state.itemMappingById = new Map([[DEFAULT_ITEM_ID, {
+      itemId: DEFAULT_ITEM_ID, name: DEFAULT_ITEM_NAME, fast: true,
+    }]]);
+    loadItemMapping().catch(error => debugLog(error.message));
     await loadFromUrl({ replace: true });
-    if (marketMetadataError) {
-      setBootStatus("Universalis 区服数据读取失败；物品与任务查询仍可使用，价格功能暂不可用");
-    }
   } catch (error) {
     console.error(error);
     setBootStatus("初始化失败");

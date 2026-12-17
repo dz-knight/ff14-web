@@ -1,11 +1,11 @@
-import { fetchStaticData } from "./net.js";
+import { readAsset } from "./data-cache.js";
 import { state } from "./state.js";
 import { formatNpcCoordinate } from "./utils.js";
 
-let pending;
+const pending = new Map();
 
 function indexCatalog(data) {
-  if (data.version !== 1 || !data.recipes?.length || !data.shops || !data.vendors || !data.names || !data.prices) {
+  if (data.version !== 1 || !Array.isArray(data.recipes) || !data.shops || !data.vendors || !data.names || !data.prices) {
     throw new Error("物品关联资料格式无效");
   }
   const craft = new Map(), usage = new Map();
@@ -39,11 +39,14 @@ function expandRecipe([ID, result, AmountResult, job, level, materials], names) 
 }
 
 export async function getCatalogDetails(id, limits) {
-  pending ??= fetchStaticData("./data/catalog.min.json?v=1.1.5", data => data?.version === 1 && data.recipes?.length).then(indexCatalog).catch(error => {
-    pending = null;
-    throw error;
-  });
-  const data = await pending;
+  const key = "detail-" + (id % 64);
+  if (!pending.has(key)) {
+    const request = readAsset(key, data => data?.version === 1 && data.details && data.names &&
+      data.shops && data.prices && data.vendors && Array.isArray(data.recipes))
+      .then(indexCatalog).catch(error => { pending.delete(key); throw error; });
+    pending.set(key, request);
+  }
+  const data = await pending.get(key);
   const craft = data.craft.get(id) || [];
   const usage = data.usage.get(id) || [];
   const shopIds = data.shops[id] || [];
@@ -52,6 +55,7 @@ export async function getCatalogDetails(id, limits) {
     ...npc, shopId, price, coordinate: formatNpcCoordinate(npc.x, npc.y),
   })));
   return {
+    detail: data.details[id], aliases: data.aliases,
     craft: craft.slice(0, limits.craftRecipes).map(row => expandRecipe(row, data.names)),
     usage: usage.slice(0, limits.usageRecipes).map(row => expandRecipe(row, data.names)),
     craftCount: craft.length, usageCount: usage.length, shopIds, price,

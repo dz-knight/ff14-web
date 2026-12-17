@@ -5,6 +5,7 @@
   "description": "FF14 Market Encyclopedia - static web edition (GitHub Pages)",
   "scripts": {
     "test": "node tools/test-app-regressions.js && node tools/test-static-server.js && node tools/test-party-finder.js && node tools/test-search-ranking.js && node tools/test-market-calculations.js && node tools/test-market-quality.js && node tools/test-live-modules.mjs",
+    "data:web": "node tools/build-web-data.js",
     "serve": "node tools/serve-static-utf8.js 4173"
   }
 }
