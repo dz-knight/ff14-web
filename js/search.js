@@ -1,15 +1,15 @@
-import { getCatalogDetails } from "./catalog.js";
-import { ENCYCLOPEDIA_API, SEARCH_RESULT_LIMIT, MAX_SEARCH_QUERY_LENGTH } from "./state.js";
+import { getCatalogDetails, getGathering, expandRecipe } from "./catalog.js";
+import { SEARCH_RESULT_LIMIT, MAX_SEARCH_QUERY_LENGTH } from "./state.js";
 import { debugLog } from "./debug-log.js";
-import { prepareSearch, buildResolvedAliasItems, getItem, getItemAliasMeta, getPreferredItemName, rememberResolvedAlias, resolveKnownItemAlias, searchItems, searchItemsFromMapping } from "./item-mapping.js";
-import { getMarketRows, renderMarketOverview, renderPriceTable } from "./market.js";
-import { fetchJson } from "./net.js";
-import { collectShopSources, getGilShopIds, getShopSources } from "./npc-shops.js";
-import { getQuest, getQuestChainData, parseQuestSearchIntent, renderQuestOverview, renderQuestPanels, renderQuestReferenceCard, searchQuests } from "./quest.js";
+import { loadPrefix, prepareSearch, buildResolvedAliasItems, getItem, getItemAliasMeta, getPreferredItemName, rememberResolvedAlias, resolveKnownItemAlias, searchItems, searchItemsFromMapping } from "./item-mapping.js";
+import { previewPrices, rememberPrices, getMarketRows, renderMarketOverview, renderPriceTable } from "./market.js";
+import { loadDetails } from "./data-cache.js";
+import { collectShopSources } from "./npc-shops.js";
+import { loadQuests, getQuest, getQuestChainData, parseQuestSearchIntent, renderQuestOverview, renderQuestPanels, renderQuestReferenceCard, searchQuests } from "./quest.js";
 import { getDefaultRecipeProfitScopeValue, getRecipeProfitScopeOptions } from "./recipe-profit.js";
 import { saveSearchHistory } from "./search-history.js";
-import { FETCH_LIMITS, dom, recipeColumns, registerItemAliases, state } from "./state.js";
-import { collectRecipeIngredients, escapeHtml, flattenLinkObject, flattenLinkValues, formatNumber, normalizeSearchKey, summarizeSourceLinks, uniqueNumbers, wrapCard } from "./utils.js";
+import { FETCH_LIMITS, dom, state } from "./state.js";
+import { collectRecipeIngredients, escapeHtml, formatNumber, normalizeSearchKey, summarizeSourceLinks, wrapCard } from "./utils.js";
 import { buildWikiSearchUrl, openWikiSearch, renderBackgroundIconStyle, renderExternalButton, renderOverviewIcon, renderRouteLink, renderWikiOpenButton, toIconUrl } from "./wiki.js";
 
 // Routing/status helpers shared by the search flow and the app entry point.
@@ -42,15 +42,7 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
   const loadToken = ++state.entityLoadToken;
   setBootStatus(`正在载入物品 #${itemId}`);
   if (state.itemMappingById && !getItemAliasMeta(itemId) && !state.itemMappingEntries?.length) {
-    // Direct IDs can be resolved by the small detail shard without waiting for every name.
-    const direct = getCatalogDetails(itemId, FETCH_LIMITS).then(({ detail, aliases }) => {
-      if (!detail?.[3]) return state.mappingRequest;
-      registerItemAliases(aliases);
-      if (!getItemAliasMeta(itemId)) {
-        state.itemMappingById.set(itemId, { itemId, name: detail[3], fast: true });
-      }
-    });
-    await (state.mappingRequest ? Promise.any([state.mappingRequest, direct]) : direct).catch(() => {});
+    await state.mappingRequest?.catch(() => {});
   }
   if (loadToken !== state.entityLoadToken) return;
   const item = await getItem(itemId);
@@ -59,110 +51,114 @@ export async function loadItemPage(itemId, { replace = false } = {}) {
   }
   updateRoute("item", item.ID, item.Name, replace);
   state.currentEntity = { type: "item", data: item };
-  state.currentWorldRows = [];
+  const saved = previewPrices(itemId);
+  state.priceSnapshot = saved?.time || null;
+  state.currentWorldRows = saved?.rows || [];
   state.marketStatus = "loading";
   state.currentCraftRecipes = new Map();
   dom.searchInput.value = getPreferredItemName(item);
   dom.craftPanel.innerHTML = dom.usagePanel.innerHTML = dom.obtainPanel.innerHTML = '<div class="loading">正在读取关联资料</div>';
   renderItemOverview(item);
-  renderMarketOverview(item, []);
+  renderMarketOverview(item, state.currentWorldRows);
   renderPriceTable();
+  setSearchButtonBusy(false);
+  setBootStatus(`已载入：${getPreferredItemName(item)}`);
 
-  const links = item.GameContentLinks || {};
-  const craftRecipeIds = uniqueNumbers(flattenLinkValues(links.Recipe?.ItemResult));
-  const usageRecipeIds = uniqueNumbers(flattenLinkObject(links.Recipe, /^ItemIngredient/));
-  const gatheringItemIds = uniqueNumbers(flattenLinkValues(links.GatheringItem?.Item));
-  const gilShopIds = getGilShopIds(item);
-
-  const limitedUsageRecipeIds = usageRecipeIds.slice(0, FETCH_LIMITS.usageRecipes);
-  const craftIds = craftRecipeIds.slice(0, FETCH_LIMITS.craftRecipes);
-  const gatherIds = gatheringItemIds.slice(0, FETCH_LIMITS.gatherItems);
-  const aliasMeta = getItemAliasMeta(itemId);
-  const shouldSkipRelatedQuestSearch = !!aliasMeta?.fast || !Object.keys(links || {}).length;
   const marketRowsPromise = Promise.resolve(state.worldRequest).then(() =>
     loadToken === state.entityLoadToken ? getMarketRows(itemId) : []
   );
   marketRowsPromise.then((marketRows) => {
     if (loadToken !== state.entityLoadToken) return;
     state.marketStatus = marketRows.every(row => row.fetchFailed) ? "error" : "ready";
-    state.currentWorldRows = marketRows;
-    renderMarketOverview(item, marketRows);
+    if (!saved || state.marketStatus === "ready") {
+      state.priceSnapshot = null;
+      state.currentWorldRows = marketRows;
+      rememberPrices(itemId, marketRows);
+    }
+    renderMarketOverview(item, state.currentWorldRows);
     renderPriceTable();
-  }).catch((error) => {
+  }).catch(error => {
     if (loadToken !== state.entityLoadToken) return;
     state.marketStatus = "error";
     console.error("读取市场数据失败", error);
-    renderMarketOverview(item, []);
+    renderMarketOverview(item, state.currentWorldRows);
     renderPriceTable();
   });
 
-  if (aliasMeta?.fast) {
-    setBootStatus(`已载入：${getPreferredItemName(item)}`);
-    setSearchButtonBusy(false);
-  }
-  const local = aliasMeta?.fast ? await getCatalogDetails(itemId, FETCH_LIMITS).catch(error => {
-    console.error("本地配方与商店资料加载失败", error);
-    return null;
-  }) : null;
-  if (loadToken !== state.entityLoadToken) return;
-  if (local) {
-    if (local.detail) {
-      const [english, icon, description] = local.detail;
-      Object.assign(item, { Name_en: english, Icon: icon, Description: description });
-      renderItemOverview(item);
-    }
+  // Each section can finish on its own. No lookup waits for market or unrelated tables.
+  let local, gathering, quests;
+  const current = () => state.entityLoadToken === loadToken;
+  const warning = '<div class="notice notice--warn">资料下载失败，重新搜索可重试。</div>';
+  function showSources() {
+    if (!current()) return;
     const enriched = {
-      ...item, localCatalog: true, PriceMid: local.price,
-      GameContentLinks: { ...links, GilShopItem: local.shopIds },
+      ...item, localCatalog: true, PriceMid: local?.price,
+      GameContentLinks: { GilShopItem: local?.shopIds || [] },
     };
-    renderObtainPanel(enriched, [], [], local.usage, local.usageCount, local.craftCount, [], local.vendors);
-    renderCraftPanel(local.craft, local.craftCount, []);
-    renderUsagePanel(local.usage, local.usageCount, item.ID);
-    return;
-  }
-  if (aliasMeta?.fast) {
-    const warning = '<div class="notice notice--warn">本地关联资料读取失败，请刷新重试。</div>';
-    dom.craftPanel.innerHTML = dom.usagePanel.innerHTML = dom.obtainPanel.innerHTML = warning;
-    setBootStatus("配方和商店资料暂不可用");
-    return;
+    renderObtainPanel(enriched, gathering?.gather || [], quests || [], local?.usage || [],
+      local?.usageCount || 0, local?.craftCount || 0, [], local?.vendors || []);
+    if (local === null || gathering === null || quests === null) {
+      dom.obtainPanel.insertAdjacentHTML("beforeend", warning);
+    } else if (!local || !gathering || !quests) {
+      dom.obtainPanel.insertAdjacentHTML("beforeend", '<p class="loading">正在补充获取方式…</p>');
+    }
   }
 
-  const [craftRecipes, usageRecipes, gatherData, relatedQuests, shopSources] = await Promise.all([
-    Promise.all(craftIds.map((id) => getRecipe(id))),
-    Promise.all(limitedUsageRecipeIds.map((id) => getRecipe(id))),
-    Promise.all(gatherIds.map((id) => getGatheringEntry(id))),
-    shouldSkipRelatedQuestSearch
-      ? Promise.resolve([])
-      : searchQuests(item.Name || item.Name_en || "").catch(() => []),
-    getShopSources(item, gilShopIds).catch((error) => {
-      console.error("读取 NPC 商店来源失败", error);
-      return [];
-    }),
-  ]);
-  if (loadToken !== state.entityLoadToken) {
-    return;
+  loadDetails().then(details => {
+    if (!current() || !details[itemId]) return;
+    const [english, icon, description] = details[itemId];
+    Object.assign(item, { Name_en: english, Icon: icon, Description: description });
+    renderItemOverview(item);
+  }).catch(error => debugLog(error.message));
+  getGathering(itemId, getPreferredItemName(item)).then(data => {
+    if (!current()) return;
+    gathering = data;
+    if (data.meta) {
+      const [level, category, hq] = data.meta;
+      Object.assign(item, { LevelItem: level, ItemUICategory: { Name: category }, CanBeHq: hq });
+      renderItemOverview(item);
+      renderMarketOverview(item, state.currentWorldRows);
+      renderPriceTable();
+    }
+    showSources();
+  }).catch(() => { gathering = null; showSources(); });
+  loadQuests().then(data => {
+    if (!current()) return;
+    quests = Array.from(data.rewards.get(itemId) || []).slice(0, FETCH_LIMITS.relatedQuests);
+    showSources();
+  }).catch(() => { quests = null; showSources(); });
+  // A slow first catalog transfer should not prevent opening the direct recipe.
+  let previewed = false;
+  if (!globalThis.__HOST_BRIDGE__ && state.itemMappingById?.has(itemId)) {
+    const key = normalizeSearchKey(getPreferredItemName(item));
+    window.setTimeout(async () => {
+      if (!current() || local || !key) return;
+      try {
+        const prefix = await loadPrefix(key);
+        if (!current() || local) return;
+        const rows = prefix.recipes?.filter(row => row[1] === itemId) || [];
+        if (!rows.length) return;
+        renderCraftPanel(rows.map(row => expandRecipe(row, prefix.labels)), rows.length, []);
+        previewed = true;
+      } catch { /* Complete data is loading independently. */ }
+    }, 450);
   }
-
-  const directCraftRecipes = craftRecipes
-    .filter(Boolean)
-    .filter((recipe) => Number(recipe.ItemResultTargetID) === item.ID);
-  const indirectCraftRecipes = craftRecipes
-    .filter(Boolean)
-    .filter((recipe) => Number(recipe.ItemResultTargetID) !== item.ID);
-
-  renderObtainPanel(
-    item,
-    gatherData.filter(Boolean),
-    relatedQuests.slice(0, FETCH_LIMITS.relatedQuests),
-    usageRecipes.filter(Boolean),
-    usageRecipeIds.length,
-    directCraftRecipes.length,
-    indirectCraftRecipes,
-    shopSources
-  );
-  renderCraftPanel(directCraftRecipes, craftRecipeIds.length, indirectCraftRecipes);
-  renderUsagePanel(usageRecipes.filter(Boolean), usageRecipeIds.length, item.ID);
-  setBootStatus(`已载入：${getPreferredItemName(item) || `#${item.ID}`}`);
+  getCatalogDetails(itemId, FETCH_LIMITS).then(data => {
+    if (!current()) return;
+    local = data;
+    if (!previewed || !dom.craftPanel.querySelector(".recipe-profit-result, .loading")) {
+      renderCraftPanel(data.craft, data.craftCount, []);
+    }
+    renderUsagePanel(data.usage, data.usageCount, item.ID);
+    showSources();
+  }).catch(error => {
+    if (!current()) return;
+    debugLog(error.message);
+    local = null;
+    if (!previewed) dom.craftPanel.innerHTML = warning;
+    dom.usagePanel.innerHTML = warning;
+    showSources();
+  });
 }
 
 export async function loadQuestPage(questId, { replace = false } = {}) {
@@ -181,6 +177,8 @@ export async function loadQuestPage(questId, { replace = false } = {}) {
   }
   updateRoute("quest", quest.ID, quest.Name, replace);
   state.currentEntity = { type: "quest", data: quest };
+  state.currentCraftRecipes = new Map();
+  state.priceSnapshot = null;
   state.currentWorldRows = [];
   dom.searchInput.value = quest.Name || quest.Name_en || "";
 
@@ -203,7 +201,8 @@ export async function performSearch(keyword, { replace = false } = {}) {
   state.entityLoadToken += 1;
 
   try {
-    if (state.itemMappingById && !/^(任务|quest|q)[:：# ]/i.test(keyword)) {
+    const intent = parseQuestSearchIntent(keyword);
+    if (!intent.directQuestId && !intent.forceQuestKeyword) {
       if (!state.itemMappingEntries?.length) setBootStatus("正在检索中文物品");
       await prepareSearch(keyword);
       if (token !== state.searchToken) return;
@@ -234,7 +233,7 @@ export async function performSearch(keyword, { replace = false } = {}) {
       return;
     }
 
-    const questIntent = parseQuestSearchIntent(keyword);
+    const questIntent = intent;
     if (questIntent.directQuestId) {
       await loadQuestPage(questIntent.directQuestId, { replace });
       return;
@@ -251,7 +250,7 @@ export async function performSearch(keyword, { replace = false } = {}) {
         type: "quest",
         id: entry.ID,
         name: entry.Name || entry.Name_en || `任务 #${entry.ID}`,
-        subtitle: `${entry.JournalGenre?.Name || "任务"} · 等级 ${entry.ClassJobLevel0 || 0} · ${entry.Name_en || "无英文名"}`,
+        subtitle: `${entry.JournalGenre?.Name || "任务"} · 等级 ${entry.ClassJobLevel0 || 0}`,
         icon: entry.Icon,
         raw: entry,
       }));
@@ -335,6 +334,8 @@ export function handleSearchInput(keyword) {
 
   state.searchTimer = window.setTimeout(async () => {
     try {
+      const intent = parseQuestSearchIntent(keyword);
+      if (intent.forceQuestKeyword || intent.directQuestId) return;
       if (!state.itemMappingEntries?.length || /[a-z]/i.test(keyword)) {
         await prepareSearch(keyword);
         if (token !== state.searchToken) return;
@@ -376,8 +377,8 @@ export async function searchEntities(keyword, { allowDeepFallback = true } = {})
     if (questsResult.status === "rejected") {
       debugLog(`[searchEntities:quests-failed] keyword=${keyword} error=${questsResult.reason?.message || questsResult.reason}`);
     }
-    if (itemsResult.status === "rejected" && questsResult.status === "rejected") {
-      throw new Error("远程物品与任务数据源均不可用，本地映射也未找到匹配结果");
+    if (!items.length && questsResult.status === "rejected") {
+      throw new Error("物品与任务资料暂不可用，请稍后重试");
     }
 
     const mappedItems = mapItemsToSearchEntities(items);
@@ -388,7 +389,7 @@ export async function searchEntities(keyword, { allowDeepFallback = true } = {})
         type: "quest",
         id: Number(entry.ID),
         name: entry.Name || entry.Name_en || `任务 #${entry.ID}`,
-        subtitle: `${entry.JournalGenre?.Name || "任务"} · 等级 ${entry.ClassJobLevel0 || 0} · ${entry.Name_en || "无英文名"}`,
+        subtitle: `${entry.JournalGenre?.Name || "任务"} · 等级 ${entry.ClassJobLevel0 || 0}`,
         icon: entry.Icon,
         raw: entry,
       }));
@@ -420,7 +421,7 @@ export function mapItemsToSearchEntities(items) {
       type: "item",
       id: Number(entry.ID),
       name: entry.Name || entry.Name_en || `物品 #${entry.ID}`,
-      subtitle: `${entry.ItemUICategory?.Name || "未分类"} · 物品等级 ${entry.LevelItem || 0} · ${entry.Name_en || "无英文名"}`,
+      subtitle: [entry.ItemUICategory?.Name, entry.LevelItem ? `等级 ${entry.LevelItem}` : "", entry.Name_en].filter(Boolean).join(" · "),
       icon: entry.Icon,
       raw: entry,
     }));
@@ -604,10 +605,7 @@ export function renderAmbiguousSearchResult(keyword, results) {
 // HQ / NQ market quality overrides
 
 export function renderNoSearchResult(keyword) {
-  const hostHint = window.chrome?.webview?.postMessage
-    ? "已启用桌面桥接，可继续走 Wiki 兜底。"
-    : "当前未检测到桌面桥接，Wiki 兜底不会生效。";
-  const markup = `<div class="notice notice--warn">没有找到“${escapeHtml(keyword)}”。可以尝试中文全称、英文名、日文名；任务目前建议用“任务:66358”这种格式直接打开。<br>${escapeHtml(hostHint)}</div>`;
+  const markup = `<div class="notice notice--warn">本地百科未找到“${escapeHtml(keyword)}”。可尝试物品名或任务编号。 ${renderWikiOpenButton(keyword, "搜索国服 Wiki")}</div>`;
   dom.itemOverview.innerHTML = wrapCard("搜索结果", "未找到内容", markup);
   dom.marketOverview.innerHTML = wrapCard("详情面板", "暂无数据", markup);
   dom.obtainPanel.innerHTML = wrapCard("获取方式", "暂无数据", markup);
@@ -617,7 +615,7 @@ export function renderNoSearchResult(keyword) {
 }
 
 export function renderQuestSearchNotFound(keyword) {
-  const markup = `<div class="notice notice--warn">没有找到任务“${escapeHtml(keyword)}”。当前公开数据源对中文任务名检索支持很弱。建议直接输入“任务:66358”这种任务 ID 格式，或者先通过物品关联任务进入任务详情。</div>`;
+  const markup = `<div class="notice notice--warn">没有找到任务“${escapeHtml(keyword)}”。也可以输入“任务:66358”这种任务 ID 格式，或者先通过物品关联任务进入任务详情。</div>`;
   dom.itemOverview.innerHTML = wrapCard("任务搜索", "未找到任务", markup);
   dom.marketOverview.innerHTML = wrapCard("任务搜索", "暂无任务结果", markup);
   dom.obtainPanel.innerHTML = wrapCard("任务搜索", "暂无任务结果", markup);
@@ -666,9 +664,9 @@ export function updateSearchRoute(keyword, replace = false) {
 }
 
 export function renderObtainPanel(item, gatherData, relatedQuests, usageRecipes, usageRecipeCount, craftRecipeCount, indirectCraftRecipes, shopSources = []) {
-  const gatherMarkup = item.localCatalog ? "" : gatherData.length
+  const gatherMarkup = gatherData.length
     ? `<div class="scroll-panel"><div class="gather-list">${gatherData.map((entry) => renderGatherCard(entry, item)).join("")}</div></div>`
-    : `<div class="notice notice--soft">当前没有发现采集来源，可能是商店、任务、掉落或其他系统产出。</div>`;
+    : "";
 
   const sourceSummary = summarizeSourceLinks(item.GameContentLinks || {});
   const shopSummary = collectShopSources(item, shopSources);
@@ -754,13 +752,13 @@ export function renderObtainPanel(item, gatherData, relatedQuests, usageRecipes,
     <div class="obtain-tags">
       <span class="tag">产出配方 ${craftRecipeCount}</span>
       <span class="tag">用途配方 ${usageRecipeCount}</span>
-      ${item.localCatalog ? "" : `<span class="tag">采集条目 ${gatherData.length}</span>`}
+      <span class="tag">采集条目 ${gatherData.length}</span>
       <span class="tag">商店来源 ${shopSummary.length}</span>
-      ${item.localCatalog ? "" : `<span class="tag">相关任务 ${relatedQuests.length}</span>`}
+      <span class="tag">任务奖励来源 ${relatedQuests.length}</span>
     </div>
   `;
 
-  dom.obtainPanel.innerHTML = wrapCard("获取方式", "如何获得", `${header}${item.localCatalog ? '<p>本地资料包含制作与普通商店信息。采集、任务及其他来源请查看国服 Wiki。</p>' : ""}${gatherMarkup}${shopMarkup}${usagePreviewMarkup}${indirectCraftMarkup}${sourceMarkup}${questMarkup}`);
+  dom.obtainPanel.innerHTML = wrapCard("获取方式", "如何获得", `${header}${gatherMarkup}${shopMarkup}${usagePreviewMarkup}${indirectCraftMarkup}${sourceMarkup}${questMarkup}`);
 }
 
 export function renderCraftPanel(recipes, totalCount, indirectCraftRecipes) {
@@ -905,103 +903,16 @@ export function renderUsageCard(recipe, currentItemId) {
   `;
 }
 
-export async function getGatheringEntry(gatheringItemId) {
-  gatheringItemId = Number(gatheringItemId);
-  if (!Number.isSafeInteger(gatheringItemId) || gatheringItemId <= 0) {
-    return null;
-  }
-  if (!state.caches.gatherItem.has(gatheringItemId)) {
-    const url = `${ENCYCLOPEDIA_API}/gatheringitem/${gatheringItemId}?language=chs`;
-    const promise = fetchJson(url).catch(() => {
-      if (state.caches.gatherItem.get(gatheringItemId) === promise) state.caches.gatherItem.delete(gatheringItemId);
-      return null;
-    });
-    state.caches.gatherItem.set(gatheringItemId, promise);
-  }
-
-  const entry = await state.caches.gatherItem.get(gatheringItemId);
-  if (!entry) {
-    return null;
-  }
-
-  const baseIds = uniqueNumbers(flattenLinkObject(entry.GameContentLinks?.GatheringPointBase, /^Item/)).slice(0, FETCH_LIMITS.gatherItems);
-  const bases = await Promise.all(baseIds.map((id) => getGatheringBase(id)));
-  return { entry, bases: bases.filter(Boolean) };
-}
-
-export async function getGatheringBase(baseId) {
-  baseId = Number(baseId);
-  if (!Number.isSafeInteger(baseId) || baseId <= 0) {
-    return null;
-  }
-  if (!state.caches.gatherBase.has(baseId)) {
-    const url = `${ENCYCLOPEDIA_API}/gatheringpointbase/${baseId}?language=chs`;
-    const promise = fetchJson(url).catch(() => {
-      if (state.caches.gatherBase.get(baseId) === promise) state.caches.gatherBase.delete(baseId);
-      return null;
-    });
-    state.caches.gatherBase.set(baseId, promise);
-  }
-
-  const base = await state.caches.gatherBase.get(baseId);
-  if (!base) {
-    return null;
-  }
-
-  const pointIds = uniqueNumbers(flattenLinkValues(base.GameContentLinks?.GatheringPoint?.GatheringPointBase)).slice(0, 24);
-  const points = await Promise.all(pointIds.map((id) => getGatheringPoint(id)));
-  return { ...base, points: points.filter(Boolean) };
-}
-
-export async function getGatheringPoint(pointId) {
-  pointId = Number(pointId);
-  if (!Number.isSafeInteger(pointId) || pointId <= 0) {
-    return null;
-  }
-  if (!state.caches.gatherPoint.has(pointId)) {
-    const url = `${ENCYCLOPEDIA_API}/gatheringpoint/${pointId}?language=chs`;
-    const promise = fetchJson(url).catch(() => {
-      if (state.caches.gatherPoint.get(pointId) === promise) state.caches.gatherPoint.delete(pointId);
-      return null;
-    });
-    state.caches.gatherPoint.set(pointId, promise);
-  }
-  return state.caches.gatherPoint.get(pointId);
-}
-
-export async function getRecipe(recipeId) {
-  recipeId = Number(recipeId);
-  if (!Number.isSafeInteger(recipeId) || recipeId <= 0) {
-    return null;
-  }
-  if (!state.caches.recipe.has(recipeId)) {
-    const columns = encodeURIComponent(recipeColumns.join(","));
-    const url = `${ENCYCLOPEDIA_API}/recipe/${recipeId}?language=chs&columns=${columns}`;
-    const promise = fetchJson(url).then((payload) => {
-      const returnedId = Number(payload?.ID);
-      if (!Number.isSafeInteger(returnedId) || returnedId !== recipeId) {
-        throw new Error(`配方 #${recipeId} 的数据格式无效`);
-      }
-      return payload;
-    }).catch(() => {
-      if (state.caches.recipe.get(recipeId) === promise) state.caches.recipe.delete(recipeId);
-      return null;
-    });
-    state.caches.recipe.set(recipeId, promise);
-  }
-  return state.caches.recipe.get(recipeId);
-}
-
 export function renderItemOverview(item) {
   const itemName = getPreferredItemName(item) || `#${item.ID}`;
   const iconMarkup = renderOverviewIcon(item.Icon, itemName);
   const patch = item.GamePatch?.Name || (item.Patch ? `Patch ${item.Patch}` : "未知版本");
   const tags = [
     item.ItemUICategory?.Name ? `<span class="tag">${escapeHtml(item.ItemUICategory.Name)}</span>` : "",
-    `<span class="tag">物品等级 ${escapeHtml(item.LevelItem || 0)}</span>`,
+    item.LevelItem ? `<span class="tag">物品等级 ${escapeHtml(item.LevelItem)}</span>` : "",
     `<span class="tag">${item.CanBeHq === true ? "可 HQ" : item.CanBeHq === false ? "普通品质" : "品质信息待确认"}</span>`,
     `<span class="tag">${item.IsUntradable ? "不可交易" : "可交易"}</span>`,
-    `<span class="tag">${escapeHtml(patch)}</span>`,
+    item.Patch ? `<span class="tag">${escapeHtml(patch)}</span>` : "",
   ].filter(Boolean).join("");
 
   const markup = `
@@ -1012,7 +923,7 @@ export function renderItemOverview(item) {
       <div class="overview__meta">
         <div class="overview__title">
           <h3>${escapeHtml(itemName)}</h3>
-          <span class="overview__subtitle">${escapeHtml(item.Name_en || "无英文名")} / ${escapeHtml(item.Name_ja || "无日文名")}</span>
+          <span class="overview__subtitle">${item.Name_en ? escapeHtml(item.Name_en) + " · " : ""}#${item.ID}</span>
         </div>
         <div class="tag-row">${tags}</div>
         <p class="overview__description">${escapeHtml(item.Description || "暂无物品描述。")}</p>

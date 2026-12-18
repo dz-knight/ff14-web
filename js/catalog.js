@@ -1,8 +1,14 @@
-import { readAsset } from "./data-cache.js";
+import { readAsset, loadGathering } from "./data-cache.js";
 import { state } from "./state.js";
 import { formatNpcCoordinate } from "./utils.js";
 
-const pending = new Map();
+let pending;
+export function loadCatalog() {
+  pending ??= readAsset("catalog", data => data?.version === 1 && data.names && data.shops &&
+    data.prices && data.vendors && Array.isArray(data.recipes) && data.recipes.length > 0)
+    .then(indexCatalog).catch(error => { pending = null; throw error; });
+  return pending;
+}
 
 function indexCatalog(data) {
   if (data.version !== 1 || !Array.isArray(data.recipes) || !data.shops || !data.vendors || !data.names || !data.prices) {
@@ -20,7 +26,7 @@ function indexCatalog(data) {
   return { ...data, craft, usage };
 }
 
-function expandRecipe([ID, result, AmountResult, job, level, materials], names) {
+export function expandRecipe([ID, result, AmountResult, job, level, materials], names) {
   function item(id) {
     const meta = state.itemMappingById?.get(id);
     return { ID: id, Name: meta?.name || names[id] || `物品 #${id}`, Icon: meta?.icon || "" };
@@ -39,14 +45,7 @@ function expandRecipe([ID, result, AmountResult, job, level, materials], names) 
 }
 
 export async function getCatalogDetails(id, limits) {
-  const key = "detail-" + (id % 64);
-  if (!pending.has(key)) {
-    const request = readAsset(key, data => data?.version === 1 && data.details && data.names &&
-      data.shops && data.prices && data.vendors && Array.isArray(data.recipes))
-      .then(indexCatalog).catch(error => { pending.delete(key); throw error; });
-    pending.set(key, request);
-  }
-  const data = await pending.get(key);
+  const data = await loadCatalog();
   const craft = data.craft.get(id) || [];
   const usage = data.usage.get(id) || [];
   const shopIds = data.shops[id] || [];
@@ -55,10 +54,22 @@ export async function getCatalogDetails(id, limits) {
     ...npc, shopId, price, coordinate: formatNpcCoordinate(npc.x, npc.y),
   })));
   return {
-    detail: data.details[id], aliases: data.aliases,
     craft: craft.slice(0, limits.craftRecipes).map(row => expandRecipe(row, data.names)),
     usage: usage.slice(0, limits.usageRecipes).map(row => expandRecipe(row, data.names)),
     craftCount: craft.length, usageCount: usage.length, shopIds, price,
     vendors: vendors.slice(0, limits.shopSources),
   };
+}
+
+export async function getGathering(id, name) {
+  const { byItem, metadata } = await loadGathering();
+  const points = byItem[id] || [];
+  const gather = points.length ? [{
+    entry: { Item: { Name: name }, GatheringItemLevel: { GatheringItemLevel: points[0].rank } },
+    bases: points.map(p => ({
+      GatheringType: { Name: p.type }, GatheringLevel: p.level,
+      points: [{ TerritoryType: { PlaceName: { Name: p.zone } }, PlaceName: { Name: p.place } }],
+    })),
+  }] : [];
+  return { gather, meta: metadata[id] };
 }

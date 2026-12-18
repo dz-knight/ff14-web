@@ -37,21 +37,27 @@ let checking;
 function checkVersions() {
   if (!checking) checking = fetchJson("./data/web/manifest.json", { cache: "no-cache", timeoutMs: 4000 })
     .then(data => {
-      if (data?.schema !== 1 || data.parts !== 64 || !data.versions?.items) throw Error("Invalid manifest");
+      if (data?.schema !== 2 || !data.versions?.items) throw Error("Invalid manifest");
       return data.versions;
     }).catch(() => null);
   return checking;
 }
 
+export const loadDetails = () => readAsset("details", data => Array.isArray(data?.[5114]) && data[5114].length === 4);
+export const loadGathering = () => readAsset("gather", data => data?.byItem && data?.metadata);
+
 const requests = new Map();
 async function download(name, version, valid) {
-  const url = `./data/web/${name}.json?v=${version || "initial"}`;
+  const path = ["catalog", "gather", "quests"].includes(name)
+    ? `./data/${name}.min.json` : `./data/web/${name}.json`;
+  const url = `${path}?v=${version || "initial"}`;
   const data = await fetchStaticData(url, valid);
-  await storage(name, { version: version || "initial", data });
+  if (!globalThis.__HOST_BRIDGE__) await storage(name, { version: version || "initial", data });
   return data;
 }
 
 async function load(name, valid) {
+  if (globalThis.__HOST_BRIDGE__) return download(name, "bundled", valid);
   const versions = checkVersions();
   const cached = await storage(name);
   if (cached && valid(cached.data)) {

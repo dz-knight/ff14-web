@@ -1,5 +1,8 @@
+import { loadCatalog } from "./js/catalog.js";
+import { loadGathering } from "./js/data-cache.js";
+import { loadQuests } from "./js/quest.js";
 import { debugLog } from "./js/debug-log.js";
-import { loadItemMapping } from "./js/item-mapping.js";
+import { loadItemMapping, loadEnglishNames } from "./js/item-mapping.js";
 import { getMarketRegionOptions, loadMarketMetadata, renderMarketOverview, renderPriceTable, renderRegionFilters, renderSalesRankingIdle, setActiveMarketQuality } from "./js/market.js";
 import { getSelectedRecipeProfitScope, loadRecipeProfit } from "./js/recipe-profit.js";
 import { loadSalesRanking, renderSalesRankingTable, renderSalesRankingTabs } from "./js/sales-ranking.js";
@@ -56,6 +59,22 @@ function bindEvents() {
     });
   });
   document.addEventListener("click", (event) => {
+    const route = event.target instanceof Element ? event.target.closest("a.route-link") : null;
+    if (route && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) {
+      const url = new URL(route.href);
+      const id = Number(url.searchParams.get("id"));
+      if (url.origin !== location.origin || !Number.isSafeInteger(id) || id <= 0) return;
+      event.preventDefault();
+      window.clearTimeout(state.searchTimer);
+      const token = ++state.searchToken;
+      dom.searchButton.disabled = false;
+      dom.searchButton.textContent = "搜索";
+      dom.searchResults.classList.add("hidden");
+      const load = url.searchParams.get("type") === "quest" ? loadQuestPage : loadItemPage;
+      load(id).catch(error => { if (state.searchToken === token) renderLoadError(error); });
+      window.scrollTo(0, 0);
+      return;
+    }
     const wikiTarget = event.target instanceof Element ? event.target.closest("[data-wiki-search]") : null;
     if (wikiTarget) {
       event.preventDefault();
@@ -142,7 +161,9 @@ async function bootstrap() {
     state.itemMappingById = new Map([[DEFAULT_ITEM_ID, {
       itemId: DEFAULT_ITEM_ID, name: DEFAULT_ITEM_NAME, fast: true,
     }]]);
-    loadItemMapping().catch(error => debugLog(error.message));
+    // Start each table once. Its consumers share the in-flight promise.
+    loadItemMapping().then(loadEnglishNames).catch(error => debugLog(error.message));
+    Promise.allSettled([loadCatalog(), loadGathering(), loadQuests()]);
     await loadFromUrl({ replace: true });
   } catch (error) {
     console.error(error);
@@ -161,6 +182,8 @@ if (document.readyState === "loading") {
 }
 
 window.addEventListener("popstate", () => {
+  state.searchToken += 1;
+  window.clearTimeout(state.searchTimer);
   const routeLoad = loadFromUrl({ replace: true });
   const routeToken = state.entityLoadToken;
   routeLoad.catch((error) => {

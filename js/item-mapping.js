@@ -1,5 +1,5 @@
-import { readAsset } from "./data-cache.js";
-import { ENCYCLOPEDIA_API, SEARCH_RESULT_LIMIT, SEARCH_REMOTE_TIMEOUT_MS, WIKI_RESOLVER_TIMEOUT_MS } from "./state.js";
+import { readAsset, loadDetails } from "./data-cache.js";
+import { SEARCH_RESULT_LIMIT, WIKI_RESOLVER_TIMEOUT_MS } from "./state.js";
 import { debugLog } from "./debug-log.js";
 import { fetchJson } from "./net.js";
 import { KNOWN_ITEM_ALIASES_BY_ID, NORMALIZED_KNOWN_ITEM_ALIASES, registerItemAliases, state } from "./state.js";
@@ -45,20 +45,25 @@ export async function loadItemMapping() {
 let english;
 export async function loadEnglishNames() {
   await loadItemMapping();
-  english ??= readAsset("english", rows => Array.isArray(rows) && rows.length > 0).then(rows => {
+  english ??= loadDetails().then(rows => {
     const entries = new Map(state.itemMappingEntries.map(row => [row.itemId, row]));
-    for (const [id, name, icon] of rows) {
+    for (const [rawId, [name, icon, description]] of Object.entries(rows)) {
+      const id = Number(rawId);
       const alias = state.itemMappingById.get(id);
       if (!alias) continue;
-      Object.assign(alias, { englishName: name, icon });
+      Object.assign(alias, { englishName: name, icon, description });
       const resolved = state.resolvedAliases.get(id);
       if (resolved && !resolved.icon) resolved.icon = icon;
-      Object.assign(entries.get(id), { enName: name, enKey: normalizeSearchKey(name), iconPath: icon });
+      Object.assign(entries.get(id), { enName: name, enKey: normalizeSearchKey(name), iconPath: icon, zhDescription: description });
       addName(name, alias);
     }
     state.caches.search.clear();
   }).catch(error => { english = null; throw error; });
   return english;
+}
+
+export function loadPrefix(key) {
+  return readAsset("prefix-" + (key.charCodeAt(0) % 32), validNames);
 }
 
 // On cold start, an exact Chinese name can resolve before the all-items index.
@@ -73,7 +78,7 @@ export async function prepareSearch(keyword) {
     new Promise(resolve => setTimeout(() => resolve(false), 100)),
   ]);
   if (ready) return;
-  const prefix = readAsset("prefix-" + (key.charCodeAt(0) % 32), validNames).then(data => {
+  const prefix = loadPrefix(key).then(data => {
     if (state.itemMappingEntries?.length) return;
     registerItemAliases(data.aliases);
     const matches = data.names.filter(row => normalizeSearchKey(row[1]).startsWith(key));
@@ -217,8 +222,8 @@ export function buildResolvedAliasItems(keyword, resolved) {
   });
   state.resolvedAliases.set(itemId, {
     preferredName: resolved.name || keyword,
-    preferredEnglishName: resolved.englishName || keyword,
-    preferredDescription: resolved.description || "该物品通过中文别名映射或 Wiki/英文站兜底解析得到，当前价格可用，但百科详情可能不完整。",
+    preferredEnglishName: resolved.englishName || "",
+    preferredDescription: resolved.description || "物品资料正在加载",
     icon: resolved.icon || "",
     fast: !!resolved.fast,
   });
@@ -228,11 +233,11 @@ export function buildResolvedAliasItems(keyword, resolved) {
     {
       ID: itemId,
       Name: resolved.name || keyword,
-      Name_en: resolved.englishName || keyword,
+      Name_en: resolved.englishName || "",
       Name_ja: "",
       Icon: resolved.icon || "",
       LevelItem: 0,
-      ItemUICategory: { Name: "别名/Wiki -> Universalis 英文站兜底解析" },
+      ItemUICategory: { Name: "国服物品" },
     }
   ];
 }
@@ -294,54 +299,15 @@ export async function getItem(itemId) {
 
 export async function fetchItemWithFallback(itemId) {
   const aliasMeta = getItemAliasMeta(itemId);
-  const columns = encodeURIComponent([
-    "ID",
-    "Name",
-    "Name_en",
-    "Name_ja",
-    "Description",
-    "Icon",
-    "ItemUICategory.Name",
-    "LevelItem",
-    "PriceLow",
-    "PriceMid",
-    "CanBeHq",
-    "IsUntradable",
-    "GamePatch.Name",
-    "Patch",
-    "GameContentLinks",
-  ].join(","));
-  const url = `${ENCYCLOPEDIA_API}/item/${itemId}?language=chs&columns=${columns}`;
   if (aliasMeta?.fast) {
     // Local mapping is authoritative for a fast alias. Do not let CafeMaker or XIVAPI
     // delay the independent Universalis market request.
     return applyAliasMetaToItem(null, aliasMeta, itemId);
   }
 
-  const primary = await fetchJson(url).catch(() => null);
-  if (!needsXivApiSupplement(primary, aliasMeta)) {
-    return applyAliasMetaToItem(primary, aliasMeta, itemId);
-  }
-
-  const xivapi = await fetchXivApiItem(itemId).catch(() => null);
-  const primaryHasIdentity = Boolean(primary && (primary.Name || primary.Name_en));
-  if (!primaryHasIdentity && !xivapi && !aliasMeta) {
-    throw new Error(`物品 #${itemId} 的百科数据暂不可用`);
-  }
-  return applyAliasMetaToItem(mergeItemPayload(primary, xivapi, itemId), aliasMeta, itemId);
-}
-
-export function needsXivApiSupplement(item, aliasMeta) {
-  if (!item) {
-    return true;
-  }
-  if (!item.Name && !item.Name_en) {
-    return true;
-  }
-  if (!item.Icon) {
-    return true;
-  }
-  return false;
+  const fallback = await fetchXivApiItem(itemId).catch(() => null);
+  if (!fallback && !aliasMeta) throw new Error(`物品 #${itemId} 的百科数据暂不可用`);
+  return applyAliasMetaToItem(fallback, aliasMeta, itemId);
 }
 
 export async function fetchXivApiItem(itemId) {
@@ -406,7 +372,7 @@ export function applyAliasMetaToItem(item, aliasMeta, itemId) {
     Name_ja: "",
     Description: "",
     Icon: "",
-    ItemUICategory: { Name: "别名/Wiki/Universalis 兜底解析" },
+    ItemUICategory: { Name: "国服物品" },
     LevelItem: 0,
     PriceLow: 0,
     PriceMid: 0,
@@ -432,7 +398,7 @@ export function applyAliasMetaToItem(item, aliasMeta, itemId) {
     Icon: base.Icon || aliasMeta.icon || "",
     ItemUICategory: base.ItemUICategory?.Name
       ? base.ItemUICategory
-      : { Name: "别名/Wiki/Universalis 兜底解析" },
+      : { Name: "国服物品" },
   };
 }
 
@@ -506,79 +472,8 @@ export async function tryResolveAmbiguousViaWiki(keyword) {
   return null;
 }
 
-export async function searchItemsFromRemote(keyword, { allowDeepFallback = true } = {}) {
-  const exactAlias = resolveKnownItemAlias(keyword);
-  if (exactAlias) {
-    debugLog(`[searchItems:known-alias] keyword=${keyword} itemId=${exactAlias.itemId} english=${exactAlias.englishName}`);
-    return buildResolvedAliasItems(keyword, exactAlias);
-  }
-
-  debugLog(`[searchItems:start] keyword=${keyword}`);
-  const encoded = encodeURIComponent(keyword);
-  const columns = encodeURIComponent("ID,Name,Name_en,Name_ja,Icon,LevelItem,ItemUICategory.Name");
-  const primaryUrl = `${ENCYCLOPEDIA_API}/search?indexes=Item&string=${encoded}&language=chs&limit=50&columns=${columns}`;
-  let remoteError = null;
-  const primary = await fetchJson(primaryUrl, { timeoutMs: SEARCH_REMOTE_TIMEOUT_MS }).catch((error) => {
-    remoteError = error;
-    debugLog(`[searchItems:primary-failed] keyword=${keyword} error=${error?.message || error}`);
-    return null;
-  });
-  if (primary && !Array.isArray(primary.Results)) {
-    remoteError = new Error("物品数据源返回格式无效");
-  }
-  const results = Array.isArray(primary?.Results) ? primary.Results.slice(0, SEARCH_RESULT_LIMIT) : [];
-  debugLog(`[searchItems:primary] keyword=${keyword} count=${results.length}`);
-
-  if (results.length > 0) {
-    return results;
-  }
-
-  const fallbackUrl = `${ENCYCLOPEDIA_API}/search?indexes=Item&string=${encoded}&language=en&limit=50&columns=${columns}`;
-  const fallback = await fetchJson(fallbackUrl, { timeoutMs: SEARCH_REMOTE_TIMEOUT_MS }).catch((error) => {
-    remoteError = remoteError || error;
-    debugLog(`[searchItems:fallback-failed] keyword=${keyword} error=${error?.message || error}`);
-    return null;
-  });
-  if (fallback && !Array.isArray(fallback.Results)) {
-    remoteError = remoteError || new Error("物品数据源返回格式无效");
-  }
-  const fallbackResults = Array.isArray(fallback?.Results) ? fallback.Results.slice(0, SEARCH_RESULT_LIMIT) : [];
-  debugLog(`[searchItems:fallback-en] keyword=${keyword} count=${fallbackResults.length}`);
-  if (fallbackResults.length > 0) {
-    return fallbackResults;
-  }
-
-  if (!allowDeepFallback) {
-    debugLog(`[searchItems:skip-deep-fallback] keyword=${keyword}`);
-    if (remoteError) {
-      throw new Error(`物品数据源不可用：${remoteError?.message || remoteError}`);
-    }
-    return [];
-  }
-
-  const wikiResolved = await resolveItemViaWikiFallback(keyword);
-  debugLog(`[searchItems:wiki-fallback-result] keyword=${keyword} success=${!!wikiResolved} itemId=${wikiResolved?.itemId ?? ""} english=${wikiResolved?.englishName ?? ""}`);
-  if (wikiResolved?.itemId) {
-    return buildResolvedAliasItems(keyword, {
-      itemId: wikiResolved.itemId,
-      englishName: wikiResolved.englishName || wikiResolved.title || keyword,
-      description: "该物品通过国服 Wiki -> Universalis 英文站兜底解析得到，当前价格可用，但百科详情可能不完整。",
-    });
-  }
-
-  if (remoteError) {
-    throw new Error(`物品数据源不可用：${remoteError?.message || remoteError}`);
-  }
-
-  return [];
-}
-
-export async function searchItems(keyword, { allowDeepFallback = true } = {}) {
-  const mapped = searchItemsFromMapping(keyword);
-  if (mapped.length) {
-    debugLog(`[searchItems:mapping-fuzzy] keyword=${keyword} count=${mapped.length}`);
-    return mapped;
-  }
-
-  return searchItemsFromRemote(keyword, { allowDeepFallback });
+export async function searchItems(keyword) {
+  const alias = resolveKnownItemAlias(keyword);
+  if (alias) return buildResolvedAliasItems(keyword, alias);
+  return searchItemsFromMapping(keyword);
 }
