@@ -21,8 +21,16 @@ async function test() {
       data=Buffer.from(JSON.stringify(manifest));
     }
     const body=gzipSync(data);
-    setTimeout(()=>res.writeHead(200,{"Content-Type":"application/json","Content-Encoding":"gzip","Cache-Control":"no-store"}).end(body),
-      80+body.length/32);
+    const delay=80+body.length/32;
+    if (path.endsWith("details.json")) {
+      // Check progress between chunks, including a split UTF-8 character under gzip.
+      setTimeout(()=>{
+        if (!res.destroyed) res.writeHead(200,{"Content-Type":"application/json","Content-Encoding":"gzip","Cache-Control":"no-store"}).write(body.subarray(0,body.length>>1));
+      },delay/2);
+      setTimeout(()=>res.end(body.subarray(body.length>>1)),delay);
+      return;
+    }
+    setTimeout(()=>res.writeHead(200,{"Content-Type":"application/json","Content-Encoding":"gzip","Cache-Control":"no-store"}).end(body),delay);
   });
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
@@ -51,6 +59,7 @@ async function test() {
       }
       return route.abort();
     });
+    const cacheStatus = state => page.locator(`#cache-status[data-state="${state}"]`).waitFor({timeout:5000});
     async function visit(label) {
       hits.length=0;
       const start=Date.now();
@@ -71,6 +80,8 @@ async function test() {
     await page.context().newCDPSession(page).then(session =>
       session.send("Storage.clearDataForOrigin", { origin: base, storageTypes: "indexeddb" }));
     await visit("cold");
+    await cacheStatus("loading");
+    assert.match(await page.locator("#cache-label").innerText(), /正在下载/);
     // The exact result arrives first. Wait for the independent full index write before reload.
     const count = await page.evaluate(async () => {
       const { state } = await import("./js/state.js");
@@ -78,21 +89,32 @@ async function test() {
       return state.itemMappingEntries.length;
     });
     assert.equal(count, require("../data/item_mapping.min.json").Entries.length);
+    await page.waitForFunction(() => {
+      const value = document.querySelector("#cache-progress").value;
+      return document.querySelector("#cache-count").textContent.includes("4/5") && value > 75 && value < 100;
+    }, null, {timeout:14000});
     await page.locator("#item-overview").getByText(/Tsai tou Vounou/).first().waitFor({timeout:24000});
     await page.evaluate(async () => {
       await Promise.all([(await import("./js/catalog.js")).loadCatalog(), (await import("./js/quest.js")).loadQuests()]);
     });
+    await cacheStatus("ready");
+    assert.match(await page.locator("#cache-count").innerText(), /5\/5 项 · 100%/);
     console.log("cold tables", hits);
     await visit("warm");
+    await cacheStatus("ready");
     assert.deepEqual(hits,["/data/web/manifest.json"]);
     outage=true;
     await visit("offline data");
+    await cacheStatus("ready");
+    assert.match(await page.locator("#cache-detail").innerText(), /未能检查更新/);
     assert.deepEqual(hits,["/data/web/manifest.json"]);
     outage=false;
     changed=true;
     const updated = page.waitForResponse(r=>r.url().includes("items.json?v=test-update"),{timeout:10000});
     await visit("version changed");
+    await page.getByText("正在更新百科资料").waitFor({timeout:3000});
     await updated;
+    await page.getByText("百科更新已缓存").waitFor({timeout:3000});
     assert.deepEqual(hits,["/data/web/manifest.json","/data/web/items.json"]);
     await page.evaluate(async () => { await (await import("./js/state.js")).state.mappingRequest; });
     await page.locator("#item-search").fill("高山");

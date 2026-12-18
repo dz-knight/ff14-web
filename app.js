@@ -1,5 +1,6 @@
 import { loadCatalog } from "./js/catalog.js";
-import { loadGathering } from "./js/data-cache.js";
+import { showCacheStatus } from "./js/cache-status.js";
+import { loadDetails, loadGathering } from "./js/data-cache.js";
 import { loadQuests } from "./js/quest.js";
 import { debugLog } from "./js/debug-log.js";
 import { loadItemMapping, loadEnglishNames } from "./js/item-mapping.js";
@@ -139,6 +140,7 @@ function renderFatalError(error) {
 }
 
 async function bootstrap() {
+  showCacheStatus();
   initializeTheme();
   renderRegionFilters(["全部"]);
   bindEvents();
@@ -163,7 +165,7 @@ async function bootstrap() {
     }]]);
     // Start each table once. Its consumers share the in-flight promise.
     loadItemMapping().then(loadEnglishNames).catch(error => debugLog(error.message));
-    Promise.allSettled([loadCatalog(), loadGathering(), loadQuests()]);
+    Promise.allSettled([loadCatalog(), loadGathering(), loadQuests(), loadDetails()]);
     await loadFromUrl({ replace: true });
   } catch (error) {
     console.error(error);

@@ -339,6 +339,58 @@ input {
   font-weight: 700;
 }
 
+.cache-status {
+  margin-top: 18px;
+  padding: 12px 16px;
+  max-width: 660px;
+  border-radius: 16px;
+  border: 1px solid var(--hero-pill-border);
+  background: rgba(32, 16, 8, 0.32);
+  color: var(--hero-title);
+  font-size: 14px;
+}
+
+.cache-status__heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+#cache-count {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#cache-retry {
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  padding: 3px 9px;
+  background: transparent;
+  cursor: pointer;
+}
+
+#cache-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 9px 0;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(255,255,255,.2);
+  color: var(--hero-highlight);
+}
+#cache-progress::-webkit-progress-bar { background: transparent; }
+#cache-progress::-webkit-progress-value { background: currentColor; }
+#cache-progress::-moz-progress-bar { background: currentColor; }
+.cache-status[data-state="ready"] #cache-progress { color: #a6efcb; }
+.cache-status[data-state="ready"] svg { color: #a6efcb; }
+#cache-detail { font-size: 13px; line-height: 1.55; }
+
 .search-panel__header {
   display: flex;
   flex-wrap: wrap;

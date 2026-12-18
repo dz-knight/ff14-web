@@ -7,10 +7,12 @@ const source = name => JSON.parse(fs.readFileSync(path.join(dir, name + ".json")
 const items = source("item_mapping.min").Entries;
 
 const versions = {};
+const sizes = {};
 const output = path.join(dir, "web");
 fs.mkdirSync(output, { recursive: true });
 function emit(name, data) {
   const text = JSON.stringify(data);
+  if (!name.startsWith("prefix-")) sizes[name] = Buffer.byteLength(text);
   versions[name] = createHash("sha256").update(text).digest("hex").slice(0, 16);
   fs.writeFileSync(path.join(output, name + ".json"), text);
 }
@@ -43,7 +45,9 @@ prefixes.forEach((names, i) => {
 emit("details", Object.fromEntries(items.map(i => [i.ItemId, [i.EnName, i.IconPath, i.ZhDescription, i.ZhName]])));
 // Reuse the original exports. The hosting server can gzip each table independently.
 for (const name of ["catalog", "quests", "gather"]) {
-  versions[name] = createHash("sha256").update(fs.readFileSync(path.join(dir, name + ".min.json"))).digest("hex").slice(0, 16);
+  const bytes = fs.readFileSync(path.join(dir, name + ".min.json"));
+  sizes[name] = bytes.length;
+  versions[name] = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 }
-fs.writeFileSync(path.join(output, "manifest.json"), JSON.stringify({ schema: 2, versions }));
+fs.writeFileSync(path.join(output, "manifest.json"), JSON.stringify({ schema: 2, versions, sizes }));
 console.log("Local encyclopedia:", items.length, "items");

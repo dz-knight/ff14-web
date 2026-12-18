@@ -1,3 +1,4 @@
+import { reportAsset, reportManifest } from "./cache-status.js";
 import { fetchJson, fetchStaticData } from "./net.js";
 
 // Cache public, immutable game data only. A blocked database must not block search.
@@ -38,8 +39,12 @@ function checkVersions() {
   if (!checking) checking = fetchJson("./data/web/manifest.json", { cache: "no-cache", timeoutMs: 4000 })
     .then(data => {
       if (data?.schema !== 2 || !data.versions?.items) throw Error("Invalid manifest");
+      reportManifest(data);
       return data.versions;
-    }).catch(() => null);
+    }).catch(() => {
+      reportManifest(null);
+      return null;
+    });
   return checking;
 }
 
@@ -47,12 +52,18 @@ export const loadDetails = () => readAsset("details", data => Array.isArray(data
 export const loadGathering = () => readAsset("gather", data => data?.byItem && data?.metadata);
 
 const requests = new Map();
-async function download(name, version, valid) {
+async function download(name, version, valid, refresh = false) {
   const path = ["catalog", "gather", "quests"].includes(name)
     ? `./data/${name}.min.json` : `./data/web/${name}.json`;
   const url = `${path}?v=${version || "initial"}`;
-  const data = await fetchStaticData(url, valid);
-  if (!globalThis.__HOST_BRIDGE__) await storage(name, { version: version || "initial", data });
+  const phase = refresh ? "updating" : "downloading";
+  const onBytes = name.startsWith("prefix-") ? undefined : bytes => reportAsset(name, phase, bytes);
+  const data = await fetchStaticData(url, valid, onBytes);
+  if (!globalThis.__HOST_BRIDGE__) {
+    reportAsset(name, "saving", Infinity);
+    const written = await storage(name, { version: version || "initial", data });
+    reportAsset(name, written === name ? (refresh ? "updated" : "saved") : (refresh ? "stale" : "memory"));
+  }
   return data;
 }
 
@@ -61,12 +72,13 @@ async function load(name, valid) {
   const versions = checkVersions();
   const cached = await storage(name);
   if (cached && valid(cached.data)) {
+    reportAsset(name, "cached");
     // Keep the current page consistent. A validated refresh is used on the next visit.
     versions.then(latest => {
       if (latest?.[name] && latest[name] !== cached.version) {
-        return download(name, latest[name], valid);
+        return download(name, latest[name], valid, true);
       }
-    }).catch(() => {});
+    }).catch(() => reportAsset(name, "stale"));
     return cached.data;
   }
   const latest = await Promise.race([
@@ -78,6 +90,7 @@ async function load(name, valid) {
 
 export function readAsset(name, valid) {
   if (!requests.has(name)) requests.set(name, load(name, valid).catch(error => {
+    reportAsset(name, "failed");
     requests.delete(name);
     throw error;
   }));

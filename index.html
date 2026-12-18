@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;800&family=Noto+Serif+SC:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="./styles.css?v=1.1.5-2">
+  <link rel="stylesheet" href="./styles.css?v=1.1.5-cache">
   <link rel="stylesheet" href="./party-finder.css?v=20260818-v1">
 </head>
 <body>
@@ -39,6 +39,18 @@
               <span class="stat-pill__value">v1.1.5</span>
             </div>
           </div>
+          <section class="cache-status" id="cache-status" aria-label="百科资料缓存">
+            <div class="cache-status__heading">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path id="cache-symbol" d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+              </svg>
+              <strong id="cache-label" role="status">正在检查本地缓存</strong>
+              <span id="cache-count">0 / 5</span>
+              <button id="cache-retry" type="button" hidden>重新加载</button>
+            </div>
+            <progress id="cache-progress" aria-label="百科资料准备进度" max="100" value="0"></progress>
+            <span id="cache-detail">可先搜索物品，行情单独更新</span>
+          </section>
         </div>
 
         <div class="search-panel">
@@ -223,6 +235,6 @@
   <script src="./market-calculations.js?v=1.1.5"></script>
   <script src="./search-ranking.js?v=20260813-v1"></script>
   <script src="./party-finder.js?v=1.1.5"></script>
-  <script type="module" src="./app.js?v=1.1.5-localdb"></script>
+  <script type="module" src="./app.js?v=1.1.5-cache"></script>
 </body>
 </html>
